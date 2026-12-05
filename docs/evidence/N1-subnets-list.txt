@@ -1,0 +1,2 @@
+NAME          REGION           RANGE         SECONDARY_IP_RANGES                                                                                            PRIVATE_IP_GOOGLE_ACCESS
+snet-tyo-gke  asia-northeast1  10.10.0.0/22  {'rangeName': 'pods', 'ipCidrRange': '10.20.0.0/18'},{'rangeName': 'services', 'ipCidrRange': '10.30.0.0/20'}  True

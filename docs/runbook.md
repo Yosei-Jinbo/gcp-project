@@ -85,6 +85,7 @@ grep quota_project_id ~/.config/gcloud/application_default_credentials.json
 | 2026-12-03 | PR3 | プロジェクト数の上限引き上げ申請(20件) | 申請フォーム | 対象外 |
 | 2026-12-03 | P1 | `gcp-org-admins@` にフォルダ管理者を付与 | gcloud | P4 で取り込み予定 |
 | 2026-12-03 | P2 | ADC の quota project を `gtp-seed-aoyc` に設定 | gcloud | 対象外 |
+| 2026-12-05 | N2 | `gcp-org-admins@` に共有 VPC 管理者(`roles/compute.xpnAdmin`)を組織で付与 | gcloud | P4 で取り込み予定 |
 | | PR6 | GPU 割り当て申請(取り組むと決定。P1 のあと platform で申請) | コンソール | 対象外 |PR7 | 予算と予算アラート(50/80/100%) | gcloud | C1 で取り込み予定 |
 | | PR7 | BigQuery 走査量の上限(seed) | コンソール | C で取り込み予定 |
 | | PR3 | プロジェクト数の上限引き上げ申請 | 申請フォーム | 対象外 |

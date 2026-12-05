@@ -3,14 +3,50 @@ module "seed" {
   source          = "../modules/project"
   project_id      = "gtp-seed-aoyc"
   name            = "seed"
-  folder_id       = google_folder.this["bootstrap"].folder_id   # ← ここで移動する
+  folder_id       = google_folder.this["bootstrap"].folder_id # ← ここで移動する
   billing_account = var.billing_account
-  deletion_policy = "PREVENT"                                     # seed だけ削除保護(P1-R10)
-  labels          = { boundary = "outside", component = "seed" }
+  deletion_policy = "PREVENT" # seed だけ削除保護(P1-R10)
+  labels          = { boundary = "outside", component = "seed", owner = "self", cost-center = "shared" }
   activate_apis = [
     "cloudidentity.googleapis.com", "cloudresourcemanager.googleapis.com",
     "bigquery.googleapis.com", "bigquerydatatransfer.googleapis.com",
     "pubsub.googleapis.com", "billingbudgets.googleapis.com",
     "cloudbilling.googleapis.com", "storage.googleapis.com",
+    "iam.googleapis.com", # quota project が seed なので, SA を操作する呼び出しに要る
   ]
+}
+
+# VPC SC(Service Controls; Google APIへのアクセス制御)内
+locals {
+  projects = {
+    net-host  = { folder = "platform", boundary = "inside",  cost = "shared",    sa = "DISABLE",
+                  apis = ["compute", "dns", "networkmanagement", "logging", "monitoring"] }
+    platform  = { folder = "platform", boundary = "inside",  cost = "shared",    sa = "DISABLE",
+                  apis = ["compute", "container", "sqladmin", "logging", "monitoring"] }
+    data-proc = { folder = "data",     boundary = "inside",  cost = "analytics", sa = "DISABLE",
+                  apis = ["compute", "pubsub", "managedkafka", "dataflow", "dataproc", "composer",
+                          "datastream", "aiplatform", "bigquery", "bigquerystorage"] }
+    data-lake = { folder = "data",     boundary = "inside",  cost = "analytics", sa = null,
+                  apis = ["bigquery", "bigquerystorage", "storage", "bigtableadmin", "dataplex",
+                          "datacatalog", "dlp", "analyticshub"] }
+    devtools  = { folder = "devtools", boundary = "outside", cost = "devtools",  sa = "DISABLE",
+                  apis = ["compute", "container", "artifactregistry"] }
+    external  = { folder = "external", boundary = "outside", cost = "shared",    sa = "DISABLE",
+                  apis = ["compute", "bigquery", "analyticshub", "storage"] }
+  }
+}
+
+module "project" {
+  source          = "../modules/project"
+  for_each        = local.projects
+  project_id      = "gtp-${each.key}-aoyc"
+  name            = each.key
+  folder_id       = google_folder.this[each.value.folder].folder_id
+  billing_account = var.billing_account
+  activate_apis   = [for a in each.value.apis : "${a}.googleapis.com"]
+  default_service_account_action = each.value.sa
+  labels = {
+    component = each.key, boundary = each.value.boundary,
+    owner = "self", cost-center = each.value.cost
+  }
 }

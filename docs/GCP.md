@@ -483,3 +483,51 @@ gcloud auth application-default print-access-token >/dev/null && echo OK   # 使
 ```
 
 - `application_default_credentials.json` には再発行用のトークンが入っている. 他人に渡さない, Git に入れない.
+
+## API について
+GCP の機能はサービスごとに API に分かれている. プロジェクトで API を有効にしないと, その機能は使えない(`google_project_service`).
+
+```
+              プロジェクト(例: platform)
+ ┌────────────────────────────────────────────────┐
+ │  compute.googleapis.com ── VM, ディスク, VPC,     │ ← 有効にすると既定の SA
+ │                           サブネット, FW, LB, VPN │    (<番号>-compute@...)が作られる
+ │  container.googleapis.com ── GKE                 │
+ │  bigquery.googleapis.com  ── BigQuery            │
+ │  storage.googleapis.com   ── Cloud Storage       │
+ └────────────────────────────────────────────────┘
+```
+
+- VPC とサブネットも Compute Engine API の担当. net-host には VPC を作るために必要.
+- GKE のノードと Dataflow のワーカーは中身が VM なので, platform と data-proc にも必要.
+- data-lake は VM も VPC も持たないので有効にしない.
+- 有効化は無料. `disable_on_destroy = false` にして, 作り直しで再有効化を待たないようにする(P1-R4).
+
+## サービスアカウント(SA)について
+ユーザーアカウントも SA も「誰が操作したか」を表す ID. 人が使うかプログラムが使うかが違う.
+
+| | ユーザーアカウント | サービスアカウント |
+|---|---|---|
+| 使う主体 | 人 | プログラム(VM, Dataflow, Terraform, CI) |
+| 例 | `ops@gtpyard.com` | `sa-tf-network@gtp-seed-aoyc.iam.gserviceaccount.com` |
+| 作る場所 | Cloud Identity(管理コンソール) | プロジェクトの中 |
+| 認証 | パスワードと2段階認証 | パスワードなし. GCP が短命のトークンを渡す |
+| 所属 | 組織(ドメイン) | 1つのプロジェクト |
+
+### 例: Dataflow が BigQuery に書き込む
+
+```
+人(ops@) ──「ジョブを起動して」──→ Dataflow
+                                    │ ワーカー(VM)は sa-dataflow-s1 として動く
+                                    ↓
+                            BigQuery に書き込む
+                            (sa-dataflow-s1 に書き込み権限があるかを見る)
+```
+
+- 起動した人がログアウトしてもジョブは動き続ける. だから人とは別の ID が要る.
+
+### 課題での方針
+
+- ワークロードごとに専用の SA を作り, 必要な権限だけを付ける(P5).
+- SA の鍵ファイルは作らない(PR8-R2). 組織ポリシー `iam.managed.disableServiceAccountKeyCreation` でも禁止されている. 手元からは権限の借用(impersonate), CI からは Workload Identity 連携(P3)を使う.
+- 既定の SA(`<番号>-compute@developer.gserviceaccount.com`)は使わない. この組織では `iam.automaticIamGrantsForDefaultServiceAccounts` が有効で, 既定の SA に Editor は付かない. 指定漏れにすぐ気づけるよう無効にする(P1-R6).

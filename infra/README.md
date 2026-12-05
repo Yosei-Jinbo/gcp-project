@@ -28,3 +28,14 @@ backend "gcs" {
 - 消すとき: data → platform → network → bootstrap(逆順)
 
 bootstrap 層を最初に作る手順は `docs/runbook.md` の「3.1 bootstrap 層」を参照。
+
+## 層の間の受け渡し
+
+- 後の層は, 前の層の出力を `terraform_remote_state` で読む. プロジェクト ID やサブネットを直書きしない.
+
+| 出す層 | 出力 | 読む層 |
+| --- | --- | --- |
+| bootstrap | `project_ids`, `project_numbers` | network(以降 platform, data も) |
+| network | `network_self_link`, `subnets`(self_link, region, セカンダリ範囲名) | platform(GKE), data(Dataflow) |
+
+- network 層の provider は quota project を net-host にする(`billing_project`). seed にすると, seed で Compute API を有効にする必要が出る.
