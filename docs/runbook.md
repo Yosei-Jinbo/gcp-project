@@ -91,7 +91,32 @@ grep quota_project_id ~/.config/gcloud/application_default_credentials.json
 
 ## 3. ゼロからの構築
 
-(P2 以降で記入)
+### 3.1 bootstrap 層(状態バケットの作成と状態の移行)
+
+**手元からの apply はこの1回だけ**(P2-R2)。状態バケットがまだないため、最初だけローカル状態で apply し、そのあと状態を GCS に移す。以降の apply は CI(P3)から行う。
+
+前提: gcloud の構成 `daily` と ADC(`ops@`、quota project `gtp-seed-aoyc`)があること(1. 前提)。
+
+```bash
+gcloud config configurations activate daily
+
+# 1. infra/bootstrap/versions.tf の backend "gcs" ブロックをコメントアウトした状態で、ローカル状態で作る
+terraform -chdir=infra/bootstrap init
+terraform -chdir=infra/bootstrap plan      # + create が状態バケットだけであることを確認
+terraform -chdir=infra/bootstrap apply
+
+# 2. backend "gcs" ブロックのコメントを外し、状態を GCS に移す
+terraform -chdir=infra/bootstrap init -migrate-state   # 「コピーするか」に yes
+
+# 3. 確認
+gcloud storage ls gs://gtp-seed-aoyc-tfstate/bootstrap/   # default.tfstate がある
+terraform -chdir=infra/bootstrap plan                     # No changes(+ create が出たら apply しない)
+
+# 4. 手元に残った古い状態を消す
+rm infra/bootstrap/terraform.tfstate infra/bootstrap/terraform.tfstate.backup
+```
+
+- 状態バケットがない状態で backend を有効にして `init` すると 404 で失敗する(手順 1 を飛ばした場合)。
 
 ## 4. 毎日の起動
 
@@ -110,3 +135,4 @@ grep quota_project_id ~/.config/gcloud/application_default_credentials.json
 | 日付 | 内容 |
 | --- | --- |
 | 2026-12-03 | 初版。前提と初回だけの手作業の表を作成 |
+| 2026-12-05 | 3.1 bootstrap 層の構築手順(手元からの apply と状態の移行)を追加 |

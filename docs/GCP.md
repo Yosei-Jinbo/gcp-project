@@ -349,3 +349,137 @@ resource "google_organization_iam_member" "org_admins" {
   member = "group:gcp-org-admins@gtpyard.com"
 }
 ```
+
+## フォルダによる権限の切り分けについて
+フォルダに付けた IAM, 組織ポリシー, 階層型ファイアウォールは, 中のプロジェクトすべてに効く. この課題では seed を他のプロジェクトから切り離し, 他への設定や権限が seed に届かないようにする. 何かあったときの影響範囲(爆発半径)を小さくするため.
+
+### 全体の配置
+
+```
+組織 gtpyard.com
+│  IAM: 組織の管理者は gcp-org-admins@ と admin@ だけ
+│  組織ポリシー: 自分のドメイン以外のアカウントに権限を付けさせない
+│
+├─ bootstrap/ ─── seed          [境界の外]  状態, 課金エクスポート, 予算, KMS, ログ集約
+├─ platform/  ─┬─ net-host      [境界の内]
+│              └─ platform      [境界の内]
+├─ data/      ─┬─ data-proc     [境界の内]
+│              └─ data-lake     [境界の内]
+├─ devtools/  ─── devtools      [境界の外]
+└─ external/  ─── external      [境界の外]
+```
+
+### seed を守る理由
+
+seed は基盤全体の土台. ここが壊れたり乗っ取られたりすると全部に響く.
+
+| 置くもの | 書き換えや削除をされたときの影響 |
+|---|---|
+| Terraform の状態 | 次の apply で意図しないリソースが消えたり作られたりする. 機微な値が入ることもある |
+| KMS の鍵(P6) | その鍵で暗号化したデータが読めなくなる |
+| ログ集約 | 誰が何をしたか追えなくなる |
+
+### IAM: 共通の親に付けない
+
+権限は上から下へ足し算で継承され, 下で取り消せない. 絞る方法は「共通の親に付けない」だけ.
+
+```
+× 組織に付けた場合
+組織            ← gcp-data-engineers@ に BigQuery データ編集者
+├ bootstrap/
+│  └ seed       ← billing_export も編集できてしまう(取り消せない)
+└ data/
+   └ data-lake  ← 編集できる(意図どおり)
+
+○ フォルダに付けた場合
+組織
+├ bootstrap/
+│  └ seed       ← 何も届かない
+└ data/         ← gcp-data-engineers@ に BigQuery データ編集者
+   └ data-lake  ← 編集できる(意図どおり)
+```
+
+- 組織に付けるのは, 組織全体を管理する人の権限だけにする.
+- フォルダを分けておくのは, 権限をフォルダ単位で付けられるようにする準備.
+
+### 組織ポリシー: 例外は必要な範囲だけ
+
+組織ポリシーも上から継承されるが, IAM と違って下で上書きできる. 例外は一番狭い範囲に付ける.
+
+```
+組織             外部アカウント禁止      ← 全体はこのまま
+├ bootstrap/
+│  └ seed        例外: 外部の SA を許す  ← ここだけ上書き
+└ data/          (継承して禁止のまま)
+   └ data-lake   (継承して禁止のまま)   ← 外部への共有を防ぎたいところ
+```
+
+- 例: 予算の Pub/Sub 通知では, Google の SA(`billing-budget-alert@system.gserviceaccount.com`)にトピックの権限が要る. `iam.allowedPolicyMemberDomains` がこれを拒否したので, seed だけ一時的に解除した(2026-12-03).
+- 対象が seed だけならプロジェクトに付けるのが最も狭い. 同じ例外が複数のプロジェクトに要るときはフォルダに付ける. 付け方は P4 で見直す.
+
+### VPC Service Controls: seed は境界の外
+
+境界の外からは, 境界の中の BigQuery や GCS の API を呼べない. 正しい権限を持っていても, 外からはデータを持ち出せない.
+
+```
+                ┌──────────── 境界(VPC Service Controls) ─────────────┐
+                │   net-host    platform    data-proc    data-lake     │
+GitHub Actions  │        ↑ 外から BigQuery / GCS の API は呼べない      │
+(境界の外)  ──┐ └──────────────────────────────────────────────────────┘
+              │
+              └──→ seed(境界の外)の状態バケット: 読み書きできる
+```
+
+- CI(境界の外)は Terraform の状態を読み書きする. seed を中に入れると, 例外ルールがたくさん要る.
+- 境界の設定を間違えたとき, 直すための状態まで読めなくなると自分で直せない. 土台は守る対象と別の場所に置く.
+- 境界のメンバーはプロジェクト単位で指定する. フォルダに入れると自動で境界に入るわけではない. フォルダとの対応は設計を分かりやすくするため.
+
+### まとめ
+
+| | 防ぎたいこと | 使う仕組み |
+|---|---|---|
+| IAM | 他の人に付けた権限が seed に届く | 権限は足し算だけ. 共通の親(組織)に付けない |
+| 組織ポリシー | 例外が他のプロジェクトにも広がる | 例外を seed(またはそのフォルダ)だけに付ける |
+| VPC SC | CI が状態を読めなくなる. 設定ミスで自分を締め出す | seed を境界の外に置く |
+
+## ADC(Application Default Credentials)について
+Google Cloud のライブラリやツール(Terraform など)が, 「誰として API を呼ぶか」を自動で探して決める仕組み. コードに認証情報を書かずに済み, 動く場所に応じて認証情報が切り替わる.
+
+### gcloud のログインとの違い
+
+| | `gcloud auth login` | `gcloud auth application-default login`(ADC) |
+|---|---|---|
+| 使うもの | gcloud コマンドだけ | Terraform, クライアントライブラリなど |
+| 保存場所 | `~/.config/gcloud/` の構成ごと | `~/.config/gcloud/application_default_credentials.json` の1ファイル |
+| 切り替え | `gcloud config configurations activate` で変わる | 端末に1つだけ. 構成を切り替えても変わらない |
+
+### 探す順番
+
+```
+1. 環境変数 GOOGLE_APPLICATION_CREDENTIALS が指すファイル
+2. ~/.config/gcloud/application_default_credentials.json(手元で login したもの)
+3. メタデータサーバ(GCE の VM, GKE の Pod, Cloud Run など)
+```
+
+### 課題での使われ方
+
+| 場面 | ADC が見つけるもの |
+|---|---|
+| 手元で bootstrap 層を apply | 2. `ops@gtpyard.com` のユーザー認証情報 |
+| GitHub Actions(P3) | 1. Workload Identity 連携で作られた短命の認証情報 |
+| GKE 上のアプリ | 3. Workload Identity 連携で Pod に紐づけた SA |
+
+- どの場面でもコードは同じで, SA 鍵を作らずに済む(R2).
+
+### quota project
+
+- ユーザーの認証情報で API を呼ぶとき, 割り当てと請求を付けるプロジェクト. Billing Budgets API などはこれがないとエラーになる.
+- 課題では seed(`gtp-seed-aoyc`)にする. Terraform 側の `billing_project` と `user_project_override = true` も同じ目的.
+
+```bash
+gcloud auth application-default login                            # ブラウザで ops@ を選ぶ
+gcloud auth application-default set-quota-project gtp-seed-aoyc
+gcloud auth application-default print-access-token >/dev/null && echo OK   # 使えるか確認
+```
+
+- `application_default_credentials.json` には再発行用のトークンが入っている. 他人に渡さない, Git に入れない.

@@ -228,3 +228,48 @@ docs/{adr,evidence,architecture}/
 - 2026-12-04 は Day 01 の残り(P2 bootstrap 層, P1 フォルダ, リポジトリの骨組み)から始める.
 - 同日に `bq ls gtp-seed-aoyc:billing_export` で課金エクスポートのテーブルを確認する.
 - 未確認: `admin@` の2段階認証, GitHub 組織の2FA必須.
+
+## 2026-12-05
+
+### seed の役割と他のプロジェクトとの関係
+
+seed は, 他のすべてのプロジェクトを作り, 管理するための土台のプロジェクト. seed 自体ではデータ処理やアプリを動かさず, 基盤全体を管理する道具と記録を置く. 7プロジェクトの1つで, フォルダは `bootstrap`, VPC Service Controls の境界の外.
+
+#### seed に置くもの(03-global-rules)
+
+| 置くもの | 用途 | 時期 |
+|---|---|---|
+| Terraform の状態(`gtp-seed-aoyc-tfstate`) | 4層すべての状態を置く | 2026-12-05 作成 |
+| 課金エクスポート(`billing_export`) | 全プロジェクトの費用を BigQuery で分析する | 2026-12-03 |
+| 予算(`monthly`), トピック(`budget-alerts`) | 使いすぎの警告 | 2026-12-03. Terraform への取り込みは未 |
+| CI の ID 連携(Workload Identity 連携) | GitHub Actions が鍵なしで GCP を操作する入口(P3) | Day 04 |
+| Cloud KMS の鍵 | 他のプロジェクトのデータを暗号化する(P6) | Day 06 |
+| ログ集約 | 全プロジェクトのログを集める(P10) | Day 20 ごろ |
+
+#### 他のプロジェクトとの関係
+
+```
+                      seed(土台)
+       ┌─────────────────┼──────────────────┐
+  Terraform の状態     暗号鍵(KMS)        ログ集約
+  CI の入口                │                  ↑
+       │                   ↓ 暗号化に使う       │ ログが集まる
+       ↓ 作る・変える
+  net-host  platform  data-proc  data-lake  devtools  external
+  (ネットワーク)(GKE)  (処理)    (保存)     (開発)    (擬似オンプレ)
+```
+
+- 他のプロジェクトは実際の仕事(データを流す, 保存する, アプリを動かす)をする. seed はそれらを作る, 守る, 見張る.
+- 管理の道具を管理される対象と同じプロジェクトに置くと, 対象を作り直すときに道具(状態など)まで消える. そのため seed を分けている.
+
+#### seed だけの扱い
+
+- 最初に手作業(gcloud)で作った. 状態の置き場所がないと Terraform を始められないため. 2026-12-05 に `module.seed`(`infra/modules/project`)へ `terraform import` で取り込んだ.
+- 2026-12-05 に組織の直下から `bootstrap` フォルダ(`620961664340`)へ移した(Terraform の `folder_id` で移動).
+- 削除保護をかける(`deletion_policy = "PREVENT"`, P1-R10). X10 の全体の作り直しでも seed は残す.
+- 権限, 組織ポリシーの例外, VPC SC の境界でも他から切り離す. 詳細は `docs/GCP.md` の「フォルダによる権限の切り分けについて」.
+
+```
+$ gcloud projects describe gtp-seed-aoyc --format="value(parent)"
+id=620961664340;type=folder
+```
