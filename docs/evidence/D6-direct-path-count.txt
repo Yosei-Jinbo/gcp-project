@@ -1,0 +1,21 @@
+# 2026-12-08 S1 直行経路(D6)の件数の突き合わせ(Day 03 の完了条件 2)
+
+$ go run ./cmd/gen run --sink pubsub --duration 3m
+published=445 failed=0
+
+$ gcloud pubsub subscriptions describe s1-bq-direct-sub --project=gtp-data-proc-aoyc --format="yaml(state,bigqueryConfig)"
+bigqueryConfig:
+  serviceAccountEmail: sa-bq-direct@gtp-data-proc-aoyc.iam.gserviceaccount.com
+  state: ACTIVE
+  table: gtp-data-lake-aoyc.raw.s1_flow_records_direct
+  useTopicSchema: true
+  writeMetadata: true
+state: ACTIVE
+
+$ bq query --project_id=gtp-data-lake-aoyc --use_legacy_sql=false \
+  'SELECT COUNT(*) AS n, COUNT(DISTINCT event_id) AS uniq, MIN(event_time) AS min_t, MAX(publish_time) AS last_pub FROM raw.s1_flow_records_direct'
++-----+------+---------------------+---------------------+
+|  n  | uniq |        min_t        |      last_pub       |
++-----+------+---------------------+---------------------+
+| 445 |  445 | 2026-12-01 00:00:01 | 2026-12-07 16:01:00 |
++-----+------+---------------------+---------------------+

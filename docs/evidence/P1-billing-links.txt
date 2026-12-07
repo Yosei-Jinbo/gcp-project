@@ -1,0 +1,9 @@
+# 2026-12-07 課金の紐付け(PR3 の承認待ちのあいだ, 枠を data-lake に回した)
+# for p in ...; do gcloud billing projects describe gtp-$p-aoyc --format="value(projectId,billingEnabled)"; done
+gtp-seed-aoyc	True
+gtp-net-host-aoyc	True
+gtp-platform-aoyc	True
+gtp-data-proc-aoyc	True
+gtp-data-lake-aoyc	True
+gtp-devtools-aoyc	False
+gtp-external-aoyc	False

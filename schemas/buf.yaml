@@ -1,0 +1,12 @@
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+  except:
+    - PACKAGE_DIRECTORY_MATCH   # D1 の指定どおり s1/ に置くため(パッケージ名と同じ gtp/s1/v1/ にしない)
+    - FIELD_NOT_REQUIRED        # 必須の欠落を Pub/Sub で拒否させるため, required を使う
+breaking:
+  use:
+    - WIRE_JSON                 # X6 で列を足すとき, 互換性を壊していないかを検査する

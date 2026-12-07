@@ -531,3 +531,52 @@ GCP の機能はサービスごとに API に分かれている. プロジェク
 - ワークロードごとに専用の SA を作り, 必要な権限だけを付ける(P5).
 - SA の鍵ファイルは作らない(PR8-R2). 組織ポリシー `iam.managed.disableServiceAccountKeyCreation` でも禁止されている. 手元からは権限の借用(impersonate), CI からは Workload Identity 連携(P3)を使う.
 - 既定の SA(`<番号>-compute@developer.gserviceaccount.com`)は使わない. この組織では `iam.automaticIamGrantsForDefaultServiceAccounts` が有効で, 既定の SA に Editor は付かない. 指定漏れにすぐ気づけるよう無効にする(P1-R6).
+
+## Pub/Sub について
+
+メッセージを預かって, 受け取りたい相手に配るサービス. 郵便局のようなもの.
+
+- 送る側(publisher)は, 宛先の「トピック」に投函するだけでよい.
+- 受け取る側(subscriber)は, そのトピックの「サブスクリプション」から受け取る. 1つのトピックに複数のサブスクリプションを付けられる.
+
+### 誰のためのものか
+
+送る側と受け取る側の両方のため. 間に挟むと, 両者がお互いを知らずに済む.
+
+```
+Pub/Sub がない場合
+  生成器 --直接書く--> BigQuery
+  生成器 --直接書く--> Dataflow
+     - 生成器が, 送り先をすべて知っている必要がある
+     - 送り先が止まっていると, データが失われる
+     - 送り先を足すたびに, 生成器を書き換える
+
+Pub/Sub がある場合
+  生成器 --publish--> トピック --> サブスクリプション A --> BigQuery(D6)
+                              --> サブスクリプション B --> Dataflow(D7)
+     - 生成器は「トピックに投函する」ことだけを知っていればよい
+     - 受け取る側が止まっていても, Pub/Sub が預かっておく(S1 では最大 1 日)
+     - 受け取る側を足しても, 生成器は変えなくてよい
+```
+
+- 課題の S1 は「擬似オンプレのサーバーが大量に送ってくる計測データ」. 送る側と受け取る側を独立して止めたり入れ替えたりできる. D13 の「パイプラインを止めずに入れ替える」もこの性質を使う.
+
+### 保存場所ではない
+
+Pub/Sub はデータが通る管で, 一時的に預かるだけ. 長く保存するのは data-lake の BigQuery や Cloud Storage.
+
+```
+生成器
+   |  publish
+   v
+[data-proc] トピック s1-flow-records    受け取られるか, 保持期間(1 日)が過ぎれば消える
+   |  BigQuery サブスクリプション
+   v
+[data-lake] テーブル raw.s1             ここでずっと保存される
+```
+
+- だから Pub/Sub は処理の箱(data-proc)に, テーブルは保存の箱(data-lake)に置く(worklog 2026-12-05 の判断2).
+
+### スキーマ
+
+トピックにスキーマ(`schemas/s1/flow_record_v1.proto` を登録したもの)を付けると, 形の合わないメッセージは publish の時点で `INVALID_ARGUMENT` として拒否される. 壊れたデータが下流(BigQuery, Dataflow)に入る前に止められる(D1).

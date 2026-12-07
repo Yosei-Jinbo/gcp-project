@@ -47,3 +47,9 @@ node_modules/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Generator outputs
+out/
+
+# yomiyasu の検査記録(原文と最終稿の全文が入る)
+.yomiyasu/

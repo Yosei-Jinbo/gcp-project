@@ -13,6 +13,7 @@ module "seed" {
     "pubsub.googleapis.com", "billingbudgets.googleapis.com",
     "cloudbilling.googleapis.com", "storage.googleapis.com",
     "iam.googleapis.com", # quota project が seed なので, SA を操作する呼び出しに要る
+    "iamcredentials.googleapis.com", # 手元から SA の権限を借用する(短命のトークンを発行する)呼び出しに要る
   ]
 }
 
@@ -25,7 +26,8 @@ locals {
                   apis = ["compute", "container", "sqladmin", "logging", "monitoring"] }
     data-proc = { folder = "data",     boundary = "inside",  cost = "analytics", sa = "DISABLE",
                   apis = ["compute", "pubsub", "managedkafka", "dataflow", "dataproc", "composer",
-                          "datastream", "aiplatform", "bigquery", "bigquerystorage"] }
+                          "datastream", "aiplatform", "bigquery", "bigquerystorage",
+                          "iam"] } # iam: data 層が SA を作る(data 層の quota project は data-proc)
     data-lake = { folder = "data",     boundary = "inside",  cost = "analytics", sa = null,
                   apis = ["bigquery", "bigquerystorage", "storage", "bigtableadmin", "dataplex",
                           "datacatalog", "dlp", "analyticshub"] }
@@ -36,15 +38,22 @@ locals {
   }
 }
 
+# 課金アカウントのプロジェクト数の上限(PR3)が上がるまで, 課金を付けないプロジェクト.
+# 課金がないと API を有効にできないので, API と既定の SA の設定も止める.
+# 上限が上がったら空にする(worklog 2026-12-07).
+locals {
+  billing_pending = ["devtools", "external"]
+}
+
 module "project" {
   source          = "../modules/project"
   for_each        = local.projects
   project_id      = "gtp-${each.key}-aoyc"
   name            = each.key
   folder_id       = google_folder.this[each.value.folder].folder_id
-  billing_account = var.billing_account
-  activate_apis   = [for a in each.value.apis : "${a}.googleapis.com"]
-  default_service_account_action = each.value.sa
+  billing_account = contains(local.billing_pending, each.key) ? null : var.billing_account
+  activate_apis   = contains(local.billing_pending, each.key) ? [] : [for a in each.value.apis : "${a}.googleapis.com"]
+  default_service_account_action = contains(local.billing_pending, each.key) ? null : each.value.sa
   labels = {
     component = each.key, boundary = each.value.boundary,
     owner = "self", cost-center = each.value.cost

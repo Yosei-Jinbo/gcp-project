@@ -454,3 +454,107 @@ outputs は apply のときに state へ書かれる. 課金の上限で普通�
 | 課金の上限に当たるか | 当たる | 当たらない |
 
 - 上限が上がって普通の apply ができるようになれば, outputs もそのとき自動で最新になる.
+
+## 2026-12-06
+
+### Day 02 の完了条件の確認
+
+| 完了条件 | 結果 |
+|---|---|
+| 7プロジェクトが正しいフォルダにある | 確認済み(seed → bootstrap, net-host と platform → platform, data-proc と data-lake → data, devtools → devtools, external → external) |
+| Shared VPC に platform と data-proc | 確認済み(`docs/evidence/N2-shared-vpc-associations.txt`) |
+| default ネットワークがない | net-host, platform, data-proc は確認済み. devtools, external は課金がなく Compute API を有効にできないため未確認 |
+
+- 課金が付いているのは seed, net-host, platform, data-proc の4つ. data-lake, devtools, external は課金の紐付けに失敗している(課金アカウントのプロジェクト数の上限).
+- 確認の途中で gcloud が Compute API の有効化を尋ねてきた. Terraform の外での変更になるので, 次からは `N` と答える(今回は課金がなく失敗し, 何も変わっていない).
+
+### PR3 上限引き上げの確認依頼と前払い
+
+12/03 の申請に対し, 「Action Required」のメールが届いていた. 申請が本物で支払い能力があることを確かめるため, 次のどちらかを求めている.
+
+- 50 USD 相当を前払いし, 決済が完了してから申請フォームを出し直す
+- 50 USD 以上の支払いが済んだ, 別の課金アカウントを返信で伝える
+
+この課金アカウントには取引の実績がまだなく, 別の課金アカウントもないので, 前払いを選んだ.
+
+```
+12/06 前払い 10,000 円 → 決済の完了を「取引」で確認 → フォームを出し直す → 2 営業日で審査
+                                                           → 承認後に bootstrap 層を apply
+```
+
+- 50 USD に為替で届かないとやり直しになるので, 多めに 10,000 円にした. 全額がクレジットとして残り, 今後の料金に充てられる(月の予算 30,000 円の中で使い切る見込み).
+- 関門1(12/09)までに上限が上がるかはぎりぎり. 課金と関係のない作業(生成器, スキーマ, data-proc のトピック, CI, 組織ポリシー)を先に進める.
+
+## 2026-12-07
+
+### 課金の枠を data-lake に回す(PR3 の承認待ち)
+
+ADC の期限が切れていた(`invalid_rapt`. 組織の Google Cloud のセッションの長さの設定で, 一定時間ごとにログインし直す). `gcloud auth application-default login` でログインし直した.
+
+bootstrap 層を apply すると, 3プロジェクトのうち devtools だけ課金の紐付けに成功した. 上限は 5 で, 空きが 1 つあった. 同時に実行したので, いちばん後で使う devtools が枠を取った.
+
+```
+              いつ使うか        課金
+data-lake     Day 03(raw)      付ける ← 枠を devtools から移した
+external      Day 06(擬似オンプレ) 承認まで外す
+devtools      後半(Day 31〜)   承認まで外す
+```
+
+- `projects.tf` に `local.billing_pending = ["devtools", "external"]` を足した. ここに入れたプロジェクトは課金, API, 既定の SA の設定をしない(課金がないと API を有効にできないため).
+- 課金を外す処理と付ける処理は同時に走るので, 1回目の apply では data-lake が先に失敗した. 2回目で通った.
+- 結果は `docs/evidence/P1-billing-links.txt`. bootstrap 層の plan は `No changes` になり, CI でも apply が通る状態になった.
+- 承認されたら `billing_pending` を `[]` にして apply する. そのとき devtools と external で Compute API が初めて有効になるので, `default` ネットワークができていないかを確かめる. `auto_create_network = false` はプロジェクトを作るときにしか効かず, `compute.skipDefaultNetworkCreation`(P4)もまだ入っていないため.
+
+### Day 03 の構成
+
+S1 は GPU クラスタのスイッチが記録する, 通信(flow)ごとの転送量と混雑度のレコード. 実データがないので生成器で作り, 同じシードから正解の集計も出す. パイプラインの集計を正解と比べて, 正しさを示す.
+
+```
+[手元の端末]
+  ① 生成器(Go)
+     seed=42 → S1 のイベント列
+             → 正解(10 秒ごとの集計)
+     出力先はファイルか Pub/Sub を切り替える
+        |
+        |  publish(⑤ sa-generator の権限を借用する)
+        v
+[data-proc]
+  ③ トピック s1
+     ② のスキーマで検査し, 合わないメッセージは拒否する
+        |
+        |  BigQuery サブスクリプション
+        v
+[data-lake]
+  ④ raw.s1(テーブル)
+```
+
+| # | 作業 | 目的 |
+|---|---|---|
+| ① | 生成器の最小版(S1 の生成, 正解の出力, 出力先の切り替え, 乱れの設定項目の定義) | 正解と比べられるデータの出どころを作る. 乱れの注入は Day 08 |
+| ② | S1 のスキーマ(Protobuf)を書き, Pub/Sub に登録する | 形の違うメッセージを入口で拒否する. 生成器もこのスキーマから作った型を使う |
+| ③ | data-proc に S1 のトピック | 受け口. 保持, デッドレター, 再試行は Day 13 |
+| ④ | data-lake に raw テーブルと BigQuery サブスクリプション | Dataflow を通さない最短経路(D6) |
+| ⑤ | 生成器用の SA(publish 権限だけ) | 鍵を作らず, 権限の借用で送る |
+
+- 順番は ② → ① → ③④⑤. 生成器はスキーマから生成した型を使うので, スキーマが先に要る.
+
+## 2026-12-08
+
+### Day 03 ③〜⑤: data 層の apply と直行経路の確認
+
+設計と各ファイルの説明は `docs/data-layer.md`. bootstrap 層で API を 2 つ(seed に iamcredentials, data-proc に iam)有効にし, data 層(`infra/data/`)を初めて apply した.
+
+```
+生成器(手元, sa-generator を借用)
+   |  publish 445 件(failed=0)
+   v
+[data-proc] トピック s1-flow-records(スキーマ s1-flow-record, BINARY)
+   |  BigQuery サブスクリプション s1-bq-direct-sub(sa-bq-direct で書く)
+   v
+[data-lake] raw.s1_flow_records_direct: 445 件, event_id の重複なし
+```
+
+- 完了条件 2 を満たした. 結果は `docs/evidence/D6-direct-path-count.txt`.
+- publish の直後にクエリすると 0 件だった. BigQuery に届くまで数秒〜数十秒かかる. 少し待ってからクエリする.
+- proto の int64(マイクロ秒)の event_time は, BigQuery の TIMESTAMP 型の列にそのまま書けた(min_t = 2026-12-01 00:00:01). `docs/data-layer.md` の 13 章の 1 は解決.
+- Pub/Sub のサービスエージェントへの権限の付与も通った(13 章の 2 も解決).

@@ -1,0 +1,10 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/Yosei-Jinbo/gcp-project/generator/internal/pb
+plugins:
+  - local: protoc-gen-go
+    out: ../generator/internal/pb
+    opt: paths=source_relative

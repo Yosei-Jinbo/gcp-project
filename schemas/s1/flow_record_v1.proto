@@ -1,0 +1,22 @@
+syntax = "proto2";
+package gtp.s1.v1;
+
+// S1 フロー計測レコード. Pub/Sub のスキーマにそのまま登録する(import は使えない).
+// フィールド番号は変えない, 消さない. 足すときは optional で末尾に足す.
+message FlowRecord {
+  required string event_id       = 1;   // UUIDv5. 重複排除のキー
+  required int64  event_time     = 2;   // UNIX 時刻のマイクロ秒(UTC)
+  required string src_ip         = 3;
+  required string dst_ip         = 4;
+  required int32  src_port       = 5;
+  required int32  dst_port       = 6;   // RoCEv2 は 4791
+  required int32  protocol       = 7;   // IP プロトコル番号. RoCEv2 は 17(UDP)
+  required int64  bytes          = 8;
+  required int64  ecn_marked     = 9;   // ECN マークの数
+  required int64  cnp_count      = 10;  // CNP の数
+  required int64  queue_depth    = 11;  // スイッチのキュー長(バイト)
+  required string host_id        = 12;  // 計測したホスト
+  required string switch_id      = 13;
+  required string flow_id        = 14;
+  required int32  schema_version = 15;  // 1
+}
