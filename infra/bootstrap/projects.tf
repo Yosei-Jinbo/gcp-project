@@ -14,6 +14,7 @@ module "seed" {
     "cloudbilling.googleapis.com", "storage.googleapis.com",
     "iam.googleapis.com", # quota project が seed なので, SA を操作する呼び出しに要る
     "iamcredentials.googleapis.com", # 手元から SA の権限を借用する(短命のトークンを発行する)呼び出しに要る
+    "sts.googleapis.com", # GitHubのOIDCトークンをGoogleのトークンに交換
   ]
 }
 

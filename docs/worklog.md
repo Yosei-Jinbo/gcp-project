@@ -558,3 +558,58 @@ S1 は GPU クラスタのスイッチが記録する, 通信(flow)ごとの転�
 - publish の直後にクエリすると 0 件だった. BigQuery に届くまで数秒〜数十秒かかる. 少し待ってからクエリする.
 - proto の int64(マイクロ秒)の event_time は, BigQuery の TIMESTAMP 型の列にそのまま書けた(min_t = 2026-12-01 00:00:01). `docs/data-layer.md` の 13 章の 1 は解決.
 - Pub/Sub のサービスエージェントへの権限の付与も通った(13 章の 2 も解決).
+
+### Day 04 の作業内容
+
+ゴールは「CI が鍵なしで plan / apply を回し, 禁止事項が組織ポリシーで作れなくなる」こと.
+
+```
+[GitHub Actions]
+  PR を作る       → OIDC トークン(repo=Yosei-Jinbo/gcp-project, ref=refs/pull/N/merge)
+  main へマージ   → OIDC トークン(ref=refs/heads/main)
+        |
+        |  属性条件で repo を絞る(P3-R3)
+        v
+[seed] WIF プール / GitHub プロバイダ
+        |
+        |-- 任意の ref      → sa-tf-plan を借用(閲覧と状態の読み取り)
+        |-- main の push だけ → sa-tf-apply を借用(変更できる)
+        v
+4 層を bootstrap → network → platform → data の順に plan / apply
+
+[組織] 6 つの制約(P4)
+  鍵の作成, 外部 IP, default ネットワーク, ロケーション, 均一なアクセス制御, OS Login
+
+[net-host] サブネット単位の networkUser(N2)
+  snet-tyo-gke      → platform の GKE エージェント, cloudservices
+  snet-tyo-dataflow → data-proc の Dataflow エージェント(, ワーカー SA)
+```
+
+| 要件 | 作るもの |
+|---|---|
+| P3 鍵なしの CI | `infra/bootstrap/wif.tf`, plan 用と apply 用の SA, ワークフロー |
+| P4 組織ポリシー | `infra/bootstrap/org_policies.tf`(と空の `org_policy_exceptions.tf`) |
+| N2 Shared VPC の権限 | net-host のサブネット IAM, `roles/container.hostServiceAgentUser`, `docs/network/service-agents.md` |
+
+```
+やりたいこと: GitHub Actions が, 鍵なしで, 層ごとの SA を借りて plan / apply する
+
+[GCP 側, infra/bootstrap/]
+  1. projects.tf   seed で STS の API を有効にする       → トークン交換の窓口を開ける
+  2. wif.tf        プール, プロバイダ, CI 用 SA 4つ      → 「このリポジトリだけ信じる」入口
+  3. ci_iam.tf     4つの SA にロールを付ける             → 借りた SA で何ができるか
+  4. outputs.tf    プロバイダ名と SA のアドレスを出す    → workflow に書く値を確かめる
+        |
+        |  手元から1回だけ apply(入口がまだないので CI ではできない)
+        v
+[GitHub 側]
+  5. .gitignore                   auth が作る一時ファイルを除外する
+  6. terraform-plan.yml           PR で plan し, 結果をコメントする
+  7. terraform-apply.yml          main への push で, 承認を待ってから apply する
+  8. wif-deny-test.yml            使い捨てのブランチにだけ置く. 拒否を確かめる
+  +  GitHub の画面での設定(Variables, Environment)
+        |
+        v
+[記録]
+  9. runbook, worklog, ADR-0104, CICD.md, infra/README.m
+```

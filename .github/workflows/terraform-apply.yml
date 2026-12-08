@@ -1,0 +1,96 @@
+name: terraform-apply
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**"]
+  workflow_dispatch: {} # やり直すときに手動で起動する. 全層を apply する. main 以外では WIF が SA を貸さない
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-apply # apply を同時に2つ走らせない(P3-R8)
+  cancel-in-progress: false # 走っている apply は止めない. 途中で止めると状態のロックが残る
+
+env:
+  WIF_PROVIDER: projects/751650749117/locations/global/workloadIdentityPools/github/providers/github
+  TF_VAR_org_id: ${{ vars.ORG_ID }}
+  TF_VAR_billing_account: ${{ vars.BILLING_ACCOUNT }}
+
+jobs:
+  changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      bootstrap: ${{ steps.filter.outputs.bootstrap }}
+      network: ${{ steps.filter.outputs.network }}
+      data: ${{ steps.filter.outputs.data }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            bootstrap: ["infra/bootstrap/**", "infra/modules/**"]
+            network:   ["infra/network/**"]
+            data:      ["infra/data/**"]
+
+
+  apply:
+    needs: changes
+    # 手動起動のときは changes が飛ばされるので, !cancelled() で判定を続ける
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.bootstrap == 'true' ||
+      needs.changes.outputs.network == 'true' ||
+      needs.changes.outputs.data == 'true')
+    runs-on: ubuntu-latest
+    environment: production   # 必須レビュアーの承認を待つ(P3-R8). ジョブの始まる前に止まる
+    env:
+      DO_BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.bootstrap == 'true' }}
+      DO_NETWORK: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.network == 'true' }}
+      DO_DATA: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.data == 'true' }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      # --- bootstrap 層 ---
+      - if: env.DO_BOOTSTRAP == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-tf-bootstrap@gtp-seed-aoyc.iam.gserviceaccount.com
+      - if: env.DO_BOOTSTRAP == 'true'
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+      # --- network 層(借りる SA を切り替える) ---
+      - if: env.DO_NETWORK == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-tf-network@gtp-seed-aoyc.iam.gserviceaccount.com
+      - if: env.DO_NETWORK == 'true'
+        working-directory: infra/network
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+      # --- data 層 ---
+      - if: env.DO_DATA == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-tf-data@gtp-seed-aoyc.iam.gserviceaccount.com
+      - if: env.DO_DATA == 'true'
+        working-directory: infra/data
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
