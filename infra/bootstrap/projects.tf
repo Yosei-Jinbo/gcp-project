@@ -24,7 +24,8 @@ module "seed" {
 locals {
   projects = {
     net-host  = { folder = "platform", boundary = "inside",  cost = "shared",    sa = "DISABLE",
-                  apis = ["compute", "dns", "networkmanagement", "logging", "monitoring"] }
+                  apis = ["compute", "dns", "networkmanagement", "logging", "monitoring",
+                          "cloudresourcemanager"] } # network 層の quota project. プロジェクトの IAM を読み書きするのに要る
     platform  = { folder = "platform", boundary = "inside",  cost = "shared",    sa = "DISABLE",
                   apis = ["compute", "container", "sqladmin", "logging", "monitoring"] }
     data-proc = { folder = "data",     boundary = "inside",  cost = "analytics", sa = "DISABLE",

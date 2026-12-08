@@ -33,11 +33,13 @@ resource "google_org_policy_policy" "require_os_login" {
   }
 }
 
-# ロケーションを東京と大阪に限る. まずドライランで違反を見る(P4-R5). PR-5 で spec に移す
+# ロケーションを東京と大阪に限る.
+# この制約はドライラン(dry_run_spec)に対応していない(2026-12-08, Error 400). そのまま強制する.
+# 既存のリソースには効かない. これから作るもので拒否されたら, 理由を書いて例外か許可値を足す(ADR-0105)
 resource "google_org_policy_policy" "resource_locations" {
   name   = "${local.org}/policies/gcp.resourceLocations"
   parent = local.org
-  dry_run_spec {
+  spec {
     rules {
       values {
         allowed_values = ["in:asia-northeast1-locations", "in:asia-northeast2-locations"]
