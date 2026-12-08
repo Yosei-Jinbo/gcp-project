@@ -532,6 +532,80 @@ GCP の機能はサービスごとに API に分かれている. プロジェク
 - SA の鍵ファイルは作らない(PR8-R2). 組織ポリシー `iam.managed.disableServiceAccountKeyCreation` でも禁止されている. 手元からは権限の借用(impersonate), CI からは Workload Identity 連携(P3)を使う.
 - 既定の SA(`<番号>-compute@developer.gserviceaccount.com`)は使わない. この組織では `iam.automaticIamGrantsForDefaultServiceAccounts` が有効で, 既定の SA に Editor は付かない. 指定漏れにすぐ気づけるよう無効にする(P1-R6).
 
+## サービスエージェントについて
+Google のサービス自身が, 自分のプロジェクトのリソースを操作するときに使う SA. Google が作って管理する. 自分では作らず, 鍵もない. アドレスはプロジェクト番号から決まる.
+
+### 3種類の SA
+
+| | 自分で作る SA | サービスエージェント | 既定の SA |
+|---|---|---|---|
+| 誰の ID か | 自分のプログラム(生成器, Dataflow のワーカー, CI) | Google のサービス(Pub/Sub, GKE, Dataflow など)の裏側 | Compute Engine が最初に用意する汎用の ID |
+| 作る人 | 自分(`google_service_account`) | Google(API を有効にしたときか, 最初に使ったとき) | Google(Compute API を有効にしたとき) |
+| アドレスの例 | `sa-generator@gtp-data-proc-aoyc.iam.gserviceaccount.com` | `service-391474355152@gcp-sa-pubsub.iam.gserviceaccount.com` | `<番号>-compute@developer.gserviceaccount.com` |
+| 課題での扱い | ワークロードごとに作る(P5) | 必要な権限だけ足す. 消さない | 無効にする(P1-R6) |
+
+### 例: Dataflow のジョブを起動する
+
+```
+人(ops@)か CI
+   |  「ジョブを起動して」
+   v
+[Google の裏側] Dataflow サービス
+   |  data-proc の Dataflow サービスエージェントとして動く
+   |    service-391474355152@dataflow-service-producer-prod.iam.gserviceaccount.com
+   |  ワーカーの VM を作り, 監視し, 終わったら消す
+   v
+[data-proc] ワーカーの VM(置き場所は net-host の snet-tyo-dataflow)
+   |  ワーカー SA(自分で作る, Day 08)として動く
+   v
+BigQuery に書く
+```
+
+- 「VM を作る」のはサービスエージェント, 「VM の中のコードが BigQuery に書く」のはワーカー SA. 役割が違うので, 付ける権限も別にする.
+- ワーカーの VM を net-host のサブネットに置くには, サービスエージェントがそのサブネットを使えなければならない. エージェントは data-proc の ID, サブネットは net-host のものなので, プロジェクトをまたいで権限を付ける(N2-R2).
+
+### 課題で出てくるサービスエージェント
+
+| サービス | アドレス | 何をするか | 付ける権限 |
+|---|---|---|---|
+| Pub/Sub(data-proc) | `service-<番号>@gcp-sa-pubsub.iam.gserviceaccount.com` | BigQuery サブスクリプションの書き込み | sa-bq-direct の借用(Day 03, `infra/data/iam.tf`) |
+| GKE(platform) | `service-<番号>@container-engine-robot.iam.gserviceaccount.com` | ノードの VM, ロードバランサ, 経路を作る | snet-tyo-gke の `compute.networkUser`, net-host の `container.hostServiceAgentUser`(N2) |
+| Google API(platform) | `<番号>@cloudservices.gserviceaccount.com` | GKE のノードのインスタンスグループを作る | snet-tyo-gke の `compute.networkUser`(N2) |
+| Dataflow(data-proc) | `service-<番号>@dataflow-service-producer-prod.iam.gserviceaccount.com` | ワーカーの VM を作る | snet-tyo-dataflow の `compute.networkUser`(N2) |
+| 予算の通知 | `billing-budget-alert@system.gserviceaccount.com` | 予算の通知をトピックに送る | トピックの publish(2026-12-03. 組織ポリシーに拒否された) |
+
+- `<番号>` はプロジェクト番号. bootstrap 層の出力 `project_numbers` で読める.
+- 自分のプロジェクトの中の権限(`roles/<サービス>.serviceAgent`)は, Google が自動で付ける. 消すとそのサービスが動かなくなるので, 触らない.
+
+### いつ作られるか
+
+```
+API を有効にする
+   |
+   |-- すぐ作られるエージェントもある
+   |-- 最初にそのサービスを使ったときに作られるエージェントもある
+   v
+まだ存在しないエージェントに IAM を付けようとすると, apply が失敗する
+```
+
+- 順番の問題を避けるため, `google_project_service_identity`(google-beta)でエージェントを明示して作る. 作ったリソースの `email` 属性でアドレスを読める.
+- エージェントを作るのはそのプロジェクト(platform, data-proc)への操作なので, bootstrap 層で作る. network 層は bootstrap 層の出力 `service_agents` を読んで, net-host 側の権限を付ける(`infra/bootstrap/service_agents.tf`).
+
+```
+[bootstrap 層] google_project_service_identity でエージェントを作る
+   |  output "service_agents"(状態に書く)
+   v
+[network 層] terraform_remote_state で読む
+   |  net-host のサブネットに compute.networkUser を付ける
+   v
+GKE と Dataflow が, 外部 IP なしで net-host のサブネットに VM を置ける
+```
+
+### 組織ポリシーとの関係
+
+- `iam.allowedPolicyMemberDomains`(許可は `C01mflkue` だけ)の下でも, 組織のプロジェクトのサービスエージェントには権限を付けられた(Pub/Sub のエージェント, 2026-12-08).
+- プロジェクトに属さない Google の SA(`billing-budget-alert@system.gserviceaccount.com` など)は拒否された(2026-12-03). 例外が要るときは, 範囲をいちばん狭くする(「フォルダによる権限の切り分けについて」).
+
 ## Pub/Sub について
 
 メッセージを預かって, 受け取りたい相手に配るサービス. 郵便局のようなもの.

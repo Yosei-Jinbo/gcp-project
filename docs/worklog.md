@@ -613,3 +613,87 @@ S1 は GPU クラスタのスイッチが記録する, 通信(flow)ごとの転�
 [記録]
   9. runbook, worklog, ADR-0104, CICD.md, infra/README.m
 ```
+### P4 組織ポリシーの調査と方針
+
+#### 組織に最初からあった制約
+
+組織を作ったときに Google が自動で付けた制約が 7 つあった(`gcloud resource-manager org-policies list --organization=119542581867`). Terraform の外で作られたもの.
+
+| 制約 | 種別 |
+|---|---|
+| `iam.managed.disableServiceAccountKeyCreation` | ブール |
+| `iam.disableServiceAccountKeyUpload` | ブール |
+| `iam.automaticIamGrantsForDefaultServiceAccounts` | ブール |
+| `iam.allowedPolicyMemberDomains` | リスト(許可は `C01mflkue` だけ) |
+| `storage.uniformBucketLevelAccess` | ブール |
+| `compute.managed.restrictProtocolForwardingCreationForTypes` | ブール(パラメータあり) |
+| `essentialcontacts.managed.allowedContactDomains` | ブール(パラメータあり) |
+
+- seed で組織ポリシーの API(`orgpolicy.googleapis.com`)が有効になっていなかった. 新しい `gcloud org-policies` と Terraform はこの API を使うので, seed の `activate_apis` に足した(Asset Inventory 用の `cloudasset.googleapis.com` も).
+- 鍵の作成禁止は, 要件の `iam.disableServiceAccountKeyCreation`(旧版)ではなく, managed 版で入っていた. 鍵の作成はすでに禁止されている.
+
+#### 要件の6つとの対応
+
+```
+要件の6つ
+  SA 鍵の作成禁止               → 済(managed 版)  取り込む
+  VM の外部 IP 禁止             → なし            新しく作る
+  default ネットワークのスキップ → なし            新しく作る
+  ロケーションの制限            → なし            新しく作る(最初はドライラン)
+  バケットの均一なアクセス制御  → 済              取り込む
+  OS Login 必須                 → なし            新しく作る
+
+要件の外で, 最初からあったもの
+  鍵のアップロード禁止          → 取り込む(P4-R3 は「有効」で決着)
+  既定の SA への自動付与の禁止  → 取り込む(P4-R4 は「有効」で決着)
+  ドメインの制限                → 取り込む
+  パラメータのある2つ           → API を有効にしたあと, 中身(describe)を見てから決める
+```
+
+#### 決めたこと
+
+| 項目 | 決定 | 理由 |
+|---|---|---|
+| 最初からあった制約 | `import` ブロックで取り込む | コードに書いていない制約が効いていると, 拒否の理由をコードから追えない. 画面で外されても plan で気づける |
+| 鍵の作成禁止 | managed 版をそのまま使う | 同じ効果の旧版を重ねても意味がない. 拒否メッセージの制約名が要件と違う点は ADR-0105 に書く |
+| ロケーション制限 | 最初は `dry_run_spec`, 違反がなければ `spec` へ | global にしか作れないリソースがあると, 関門1の前日に作業が止まる(P4-R5) |
+| 付ける場所 | 組織だけ. 例外は `org_policy_exceptions.tf`(今は空) | 下で上書きしない(P4-R1). 例外はいちばん狭い範囲に付ける |
+| apply | CI(sa-tf-bootstrap)から | `orgpolicy.policyAdmin` は sa-tf-bootstrap に付けてある. ops@ に新しくロールを付けずに済む |
+| 外部 IP の拒否の確認 | net-host でだけ, gcp-org-admins@ に `compute.instanceAdmin.v1` を一時的に付ける | ops@ はどのプロジェクトのオーナーでもない. IAM で先に拒否されると, 組織ポリシーの確認にならない. 確認後に消す |
+
+#### 拒否の確認のしかた
+
+```
+ops@ が外部 IP つきの VM を作ろうとする
+   |
+   |  1. IAM: VM を作ってよいか      ← 一時的な権限で通す
+   |  2. 組織ポリシー: 外部 IP は?  ← ここで拒否されるのを見る
+   v
+Constraint constraints/compute.vmExternalIpAccess violated → 合格
+```
+
+| 確認 | 試す場所 | 期待する結果 |
+|---|---|---|
+| 鍵の作成 | seed の sa-tf-plan(ops@ は seed のオーナー) | `iam.managed.disableServiceAccountKeyCreation` の違反 |
+| 外部 IP つき VM | net-host の snet-tyo-general | `compute.vmExternalIpAccess` の違反. 作れてしまったらすぐ消す |
+| us-central1 のバケット | seed | ロケーションの違反. 強制(spec)に移してから試す. ドライランのうちに試すと本当にできてしまう |
+
+#### 進め方(PR の分け方)
+
+```
+PR-2  bootstrap: API 2つ, サービスエージェント, outputs
+  |   API が有効でないと, 組織ポリシーの plan(読み取り)ができない
+  v
+(コマンド) gcloud org-policies describe で7つの中身を見る
+  v
+PR-4  bootstrap: org_policies.tf, import, org_policy_exceptions.tf, 一時的な権限
+  v
+(コマンド) 鍵と外部 IP の拒否を確かめる
+  v
+PR-5  bootstrap: ロケーションを強制へ, 一時的な権限を消す(Day 05 の朝でもよい)
+  v
+(コマンド) ロケーションの拒否を確かめる
+```
+
+- 組織ポリシーは, 変えてから効くまで最大で15分ほどかかる. 確認は少し待ってから行う.
+- 選択肢と理由は ADR-0105(`docs/adr/0105-org-policy-baseline.md`)にまとめる.

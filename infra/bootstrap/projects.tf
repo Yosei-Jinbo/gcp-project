@@ -15,6 +15,8 @@ module "seed" {
     "iam.googleapis.com", # quota project が seed なので, SA を操作する呼び出しに要る
     "iamcredentials.googleapis.com", # 手元から SA の権限を借用する(短命のトークンを発行する)呼び出しに要る
     "sts.googleapis.com", # GitHubのOIDCトークンをGoogleのトークンに交換
+    "orgpolicy.googleapis.com", # 組織ポリシーを読み書きする(P4). quota project が seed なので seed で有効にする
+    "cloudasset.googleapis.com", # 外部 IP と鍵を組織全体で検索する(P4-R7)
   ]
 }
 
