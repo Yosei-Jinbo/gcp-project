@@ -7,7 +7,8 @@ locals {
 
     # 組織に付けるロール
     ci_org_roles = {
-        plan = ["roles/viewer", "roles/iam.securityReviewer", "roles/orgpolicy.policyViewer"]
+        plan = ["roles/viewer", "roles/iam.securityReviewer", "roles/orgpolicy.policyViewer",
+                "roles/resourcemanager.folderViewer"] # viewer(基本ロール)にはフォルダの権限がない
         bootstrap = [
             "roles/resourcemanager.folderAdmin", "roles/resourcemanager.projectCreator",
             "roles/orgpolicy.policyAdmin", "roles/serviceusage.serviceUsageAdmin",
