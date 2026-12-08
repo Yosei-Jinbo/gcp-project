@@ -1,0 +1,73 @@
+name: terraform-plan
+on:
+  pull_request:
+    paths: ["infra/**"]
+
+permissions:
+  contents: read
+  id-token: write        # OIDC トークンを発行してもらう(P3-R6). フォークからの PR にはもらえない
+  pull-requests: write   # plan の結果をコメントする
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # 同じ PR に続けて push したら, 古い plan は止めてよい
+
+env:
+  WIF_PROVIDER: projects/751650749117/locations/global/workloadIdentityPools/github/providers/github
+  TF_VAR_org_id: ${{ vars.ORG_ID }}                   # bootstrap 層の変数. tfvars は Git に入れていない
+  TF_VAR_billing_account: ${{ vars.BILLING_ACCOUNT }}
+
+jobs:
+  # 変更されたパスから, plan する層を決める(P3-R7)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      layers: ${{ steps.filter.outputs.changes }}   # 例: ["network","data"]
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            bootstrap: ["infra/bootstrap/**", "infra/modules/**"]
+            network:   ["infra/network/**"]
+            data:      ["infra/data/**"]
+
+  plan:
+    needs: changes
+    if: needs.changes.outputs.layers != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # 1つの層が失敗しても, 他の層の plan は続ける
+      matrix:
+        layer: ${{ fromJSON(needs.changes.outputs.layers) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3   # .terraform-version と合わせる
+          terraform_wrapper: false    # 出力をそのままファイルに書けるようにする
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-tf-plan@gtp-seed-aoyc.iam.gserviceaccount.com
+      - id: plan
+        working-directory: infra/${{ matrix.layer }}
+        run: |
+          terraform init -input=false
+          set +e
+          terraform plan -input=false -no-color -lock=false > plan.txt 2>&1
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: PR にコメントする
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### terraform plan: ${{ matrix.layer }}"
+            echo '```'
+            tail -c 60000 infra/${{ matrix.layer }}/plan.txt   # コメントの上限は約65,000文字
+            echo '```'
+          } > comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --body-file comment.md
+      - if: steps.plan.outputs.code != '0'
+        run: exit 1   # plan が失敗したら, コメントしたうえでジョブも失敗にする

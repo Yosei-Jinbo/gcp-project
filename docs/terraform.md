@@ -23,7 +23,7 @@ terraform init      # provider のダウンロードと backend(GCS) への接�
 terraform fmt       # 整形
 terraform validate  # 構文チェック
 terraform plan      # 差分を確認(ここを必ず読む)
-terraform apply     # 反映(この課題では CI からだけ. 例外は bootstrap 層)
+terraform apply     # 反映(この課題では CI からだけ. 例外は WIF を作る最初の1回. 「CI から動かす」を参照)
 terraform destroy   # 全部消す
 ```
 
@@ -139,3 +139,158 @@ member = "serviceAccount:${local.pubsub_agent}"   # ${ } の中に local.pubsub_
 
 - Terraform Registry の provider のドキュメントで, リソースのページの「Attributes Reference」を見る.
 - apply したあとなら, `terraform state show google_service_account.generator` で実際の値が全部出る.
+
+## CI から動かす(GitHub Actions との関係)
+
+P3 から, plan と apply は GitHub Actions が実行する. Terraform のコード(`.tf`)は手元と同じものを使い, 変わるのは「誰が打つか」「誰として動くか」「変数をどこから渡すか」だけ. 鍵なし認証(WIF, STS)の仕組みは `docs/CICD.md` を参照.
+
+### 手元と CI で変わるもの, 変わらないもの
+
+```
+[手元]
+terraform plan / apply   ← あなたが打つ
+  誰として: ADC = ops@gtpyard.com(gcloud auth application-default login)
+  変数:     infra/bootstrap/terraform.tfvars(Git に入れていない)
+  承認:     plan を読んでから自分で apply
+
+[CI]
+terraform plan / apply   ← workflow の step が打つ
+  誰として: ADC = sa-tf-plan / sa-tf-<層>(google-github-actions/auth が用意する)
+  変数:     環境変数 TF_VAR_org_id, TF_VAR_billing_account(GitHub の Variables)
+  承認:     PR の plan を読んでマージ → Environment「production」で承認
+
+[どちらも同じ]
+  .tf のコード, provider の設定, 状態(gs://gtp-seed-aoyc-tfstate/<層>/)
+```
+
+### provider は「誰として」動くか
+
+providers.tf には認証の設定を書いていない. google provider は ADC を探して, 見つかった ID で API を呼ぶ(`docs/GCP.md` の ADC の「探す順番」).
+
+```
+[CI の runner]
+google-github-actions/auth
+  |  WIF で sa-tf-network を借りる設定ファイルを作り,
+  |  環境変数 GOOGLE_APPLICATION_CREDENTIALS にその場所を入れる
+  v
+terraform apply(infra/network)
+  |  google provider が ADC を探す
+  |  → 1番目の GOOGLE_APPLICATION_CREDENTIALS が見つかる
+  v
+sa-tf-network として GCP の API を呼ぶ
+```
+
+- だから providers.tf を CI 用に書き換えなくてよい. 手元では ops@, CI では sa-tf-* になる.
+- 上の「設定の骨格」にある `impersonate_service_account` は書かない. SA の借用は auth が済ませているので, provider でも借用すると二重になる. 手元でも, ops@ が sa-tf-* を借りる権限を持っていないので動かなくなる.
+- 1つのジョブの中で auth をもう一度実行すると, `GOOGLE_APPLICATION_CREDENTIALS` が新しい SA のものに置き換わる. apply の workflow はこれを使い, 層ごとに SA を借り直している.
+
+### 変数の渡し方
+
+`terraform.tfvars` は `.gitignore` で除外しているので, CI の runner にはない. 代わりに環境変数で渡す.
+
+```
+GitHub の Settings → Variables
+  ORG_ID = 119542581867
+     |
+     |  workflow の env:  TF_VAR_org_id: ${{ vars.ORG_ID }}
+     v
+環境変数 TF_VAR_org_id
+     |
+     |  Terraform は TF_VAR_<名前> を var.<名前> として読む
+     v
+var.org_id(infra/bootstrap/variables.tf)
+```
+
+- network 層と data 層には `org_id` の変数がない. 宣言されていない `TF_VAR_*` は無視されるので, 全層に同じ env を渡してよい.
+- 秘密の値ではないので Secrets ではなく Variables に入れる.
+
+### workflow が打つ terraform コマンド
+
+| workflow | いつ | 層 | SA | 打つコマンド |
+|---|---|---|---|---|
+| terraform-plan.yml | PR を作った, PR に push した | 変更された層だけ | sa-tf-plan | `init`, `plan -lock=false` |
+| terraform-apply.yml | main に push された(マージ) | 変更された層だけ, bootstrap → network → data の順 | sa-tf-<層> | `init`, `apply -auto-approve` |
+| wif-deny-test.yml | test/wif-deny ブランチに push した | なし(terraform は打たない) | sa-tf-network を借りようとする | なし. 拒否されることを確かめるだけ |
+
+コマンドに付けるオプション:
+
+| オプション | 意味 | 付ける理由 |
+|---|---|---|
+| `-input=false` | 値が足りなくても入力を待たない | CI には答える人がいない. 待たずにエラーにする |
+| `-no-color` | 色の制御文字を出さない | PR のコメントに `[32m` のような文字が混ざらないようにする |
+| `-lock=false`(plan だけ) | 状態のロックを取らない | plan 用 SA は状態を読むだけにしている. ロックを取るには書き込みが要る |
+| `-auto-approve`(apply だけ) | `yes` の入力を待たない | 承認は GitHub の Environment で済ませている |
+
+`hashicorp/setup-terraform` の `terraform_wrapper: false` は, terraform の出力をそのままファイル(`plan.txt`)に書くための設定. wrapper が有効だと, 出力が加工される.
+
+### 変更されたパスと層の対応
+
+```
+変更されたファイル                 plan / apply する層
+infra/bootstrap/**             →  bootstrap
+infra/modules/**               →  bootstrap(モジュールを使っているのは bootstrap 層だけ)
+infra/network/**               →  network
+infra/data/**                  →  data
+infra/README.md など           →  なし(workflow は動くが, plan / apply はしない)
+```
+
+- `dorny/paths-filter` が判定する. 層を足したら(platform 層は Day 10), 両方の workflow の `filters` と, apply の workflow のステップに足す.
+- bootstrap 層の出力(プロジェクト ID など)を変えたときは, それを読む network 層と data 層にも影響する. その場合は network 層と data 層も一緒に変更するか, 手動起動(`workflow_dispatch`)で全層を apply する.
+
+### 状態とロック
+
+```
+gs://gtp-seed-aoyc-tfstate/network/
+  default.tfstate   状態
+  default.tflock    apply の間だけ置かれるロック
+
+terraform-apply(sa-tf-network, objectUser)
+  |  ロックを置く → 状態を読む → 変更する → 状態を書く → ロックを消す
+  v
+terraform-plan(sa-tf-plan, objectViewer)
+     ロックは見ない(-lock=false). 状態を読むだけ
+```
+
+- 同時に2つの apply が走らないよう, apply の workflow の `concurrency` で順番待ちにする. Terraform のロックはその保険.
+- `cancel-in-progress: false` にしている. apply を途中で止めると, ロックが残り, 状態と実物がずれることがある.
+- plan はロックを取らないので, apply の最中に plan すると, 変更の途中の状態を読むことがある. その plan は捨てて, apply が終わってからやり直す.
+- ロックが残ったときの解除は `terraform force-unlock <ロック ID>`(ロック ID はエラー文に出る). 手順は `docs/runbook.md` に書く(P3-R9).
+
+### PR からマージまでの流れ
+
+```
+① ブランチで infra/network/locals.tf を直して PR を作る
+   |
+   v
+② terraform-plan.yml
+   変更されたパス → network 層
+   sa-tf-plan で認証
+   terraform init      backend(GCS)に接続し, provider を入れる
+   terraform plan      状態と実物とコードを比べて, 差分を plan.txt に書く
+   plan.txt を PR にコメントする
+   |
+   v
+③ PR のコメントで plan を読む. 消えるもの(destroy), 作り直すもの(replace)がないか
+   |  マージ(main に push される)
+   v
+④ terraform-apply.yml
+   changes ジョブ: 変更されたパス → network 層
+   apply ジョブ: Environment「production」で止まる → 承認する
+   sa-tf-network で認証
+   terraform init
+   terraform apply -auto-approve
+   |
+   v
+⑤ GCP が変わり, 状態(network/default.tfstate)が更新される
+```
+
+- ③で読んだ plan と④の apply は別の実行. 間に誰かが手で変更すると, apply の結果が plan とずれる. 1人で作業している間は許容し, E5 で「apply の直前の plan を承認する」形に直すかを決める.
+
+### 手元から apply する場面
+
+| 場面 | 理由 |
+|---|---|
+| WIF と CI 用の SA を作る最初の1回(bootstrap 層) | CI が GCP に入る入口がまだないため |
+| CI が壊れて直せないとき | 例: WIF の設定を誤って, CI が認証できなくなった. 直したら CI に戻す |
+
+それ以外は PR と CI を通す. 第5部の配送経路(Day 38)以降は, main への変更をすべて PR 経由にする.
