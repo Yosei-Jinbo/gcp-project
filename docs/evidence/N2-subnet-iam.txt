@@ -1,0 +1,15 @@
+=== snet-tyo-gke
+bindings:
+- members:
+  - serviceAccount:996379210175@cloudservices.gserviceaccount.com
+  - serviceAccount:service-996379210175@container-engine-robot.iam.gserviceaccount.com
+  role: roles/compute.networkUser
+etag: BwZiFV030Zg=
+version: 1
+=== snet-tyo-dataflow
+bindings:
+- members:
+  - serviceAccount:service-391474355152@dataflow-service-producer-prod.iam.gserviceaccount.com
+  role: roles/compute.networkUser
+etag: BwZiFVzb8FU=
+version: 1

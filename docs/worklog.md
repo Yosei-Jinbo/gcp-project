@@ -697,3 +697,271 @@ PR-5  bootstrap: ロケーションを強制へ, 一時的な権限を消す(Day
 
 - 組織ポリシーは, 変えてから効くまで最大で15分ほどかかる. 確認は少し待ってから行う.
 - 選択肢と理由は ADR-0105(`docs/adr/0105-org-policy-baseline.md`)にまとめる.
+
+## 2026-12-09
+
+### Day 05 のゴール(関門1)
+
+Day 03 では生成器を手元の端末から動かした. 今日は生成器を外部 IP のない VM に移す. 本番に近い置き場所から送っても, 限定公開の Google アクセスを通って raw まで届くことを示す. ここまでを CI の apply で再現できれば, 関門1の証拠がそろう.
+
+```
+[platform] 生成器の VM(外部 IP なし, OS Login)
+   |  ホストの snet-tyo-general を使う(Shared VPC)
+   |  限定公開の Google アクセスで Pub/Sub へ
+   v
+[data-proc] トピック s1-flow-records   ← Day 03 でできている
+   |  BigQuery サブスクリプション
+   v
+[data-lake] raw.s1_flow_records_direct ← Day 03 でできている
+   |
+   v
+tools/check_counts: 送った件数 = raw の件数
+```
+
+完了条件は, `tasks/schedule/first-half/day-05.md` にある次の3つである.
+
+- VM から送った件数と raw の件数が一致する.
+- `gcloud compute instances list --format="value(networkInterfaces[0].accessConfigs)"` が空になる.
+- main へのマージで, 4 層の apply が順に成功する.
+
+### Day 05 時点の基盤の全体像
+
+Day 01〜05 で作ったものを3つの見方でまとめる. 1つ目は誰がいて, どの権限で何ができるか, 2つ目は何ができるようになったか, 3つ目はどのファイルの設定と権限の受け渡しで CI/CD が動くかである. 「予定」と書いたものは, 2026-12-09 の PR-B(bootstrap 層), PR-A(network 層), PR-C(platform 層)で入れる. 認証と認可の仕組みそのものは `docs/security.md` に書いた.
+
+#### 1. 組織とプロジェクトの配置
+
+```
+[組織] gtpyard.com(119542581867)
+  組織ポリシー 9つ(infra/bootstrap/org_policies.tf)
+  |
+  |-- [フォルダ bootstrap]
+  |     seed(gtp-seed-aoyc)
+  |       状態バケット gtp-seed-aoyc-tfstate(4層の状態)
+  |       WIF のプール github とプロバイダ github
+  |       CI の SA: sa-tf-plan, sa-tf-bootstrap, sa-tf-network, sa-tf-platform(予定), sa-tf-data
+  |       予算の通知トピック budget-alerts, 課金データ billing_export
+  |
+  |-- [フォルダ platform]
+  |     net-host   Shared VPC のホスト. vpc-host とサブネット3つ
+  |     platform   サービスプロジェクト. 生成器の VM(予定), GKE(Day 10)
+  |
+  |-- [フォルダ data]
+  |     data-proc  サービスプロジェクト. トピック s1-flow-records, sa-generator, sa-bq-direct
+  |     data-lake  データセット raw, テーブル s1_flow_records_direct
+  |
+  |-- [フォルダ devtools]  devtools(課金の枠の承認待ち)
+  |-- [フォルダ external]  external(同じく承認待ち)
+```
+
+#### 2. 誰がいて何ができるか
+
+ID ごとに, どこで何ができるかを木と図で書く. ロール名の正確な一覧はコード(`infra/bootstrap/ci_iam.tf` など)にある. Day 05 で使うものは `docs/security.md` の「権限の地図」にもまとめた.
+
+##### 人
+
+```
+[人] ops@(Cloud Identity のユーザー). 権限は3つのグループから来る
+  |
+  |-- gcp-org-admins@
+  |     組織: IAM を変える, フォルダとプロジェクトを作る
+  |     seed: 中をすべて操作する(オーナー)
+  |     使う場面: 手元から bootstrap 層を apply する(最初の1回と, CI が壊れたとき)
+  |     定義: 手作業(PR1-R6, runbook 2章)
+  |
+  |-- gcp-billing-admins@
+  |     課金アカウント: 課金と予算を管理する
+  |     定義: 手作業(PR2)
+  |
+  |-- gcp-data-engineers@
+        sa-generator: 借りて, 手元から publish する
+        platform: VM を探し, IAP で入り, OS Login でログインする(予定)
+        定義: infra/data/iam.tf, infra/bootstrap/human_iam.tf
+
+[人] admin@(特権管理者). 組織の IAM をすべて変えられる. 緊急用でふだんは使わない
+```
+
+テナントの検証用のユーザーとグループ(`tenant-a-users@` など)もあるが, まだ権限はない(D27, D28 で使う).
+
+##### CI
+
+```
+[GitHub Actions] このリポジトリの実行. WIF で受け入れる(infra/bootstrap/wif.tf)
+  |
+  |-- PR のとき → sa-tf-plan を借りる
+  |     全層を読む(組織の閲覧者など). 状態は読むだけで, ロックは取れない
+  |
+  |-- main の push のとき → 層ごとの SA を借りる
+        sa-tf-bootstrap
+          組織: フォルダ, プロジェクト, 組織ポリシー, API, SA, IAM を変える
+          seed: WIF, 状態バケット, 予算のトピック
+          課金アカウント: プロジェクトに課金を付ける, 予算を変える
+        sa-tf-network
+          組織: Shared VPC のホストとサービスを関連付ける
+          net-host: VPC, サブネット, サブネットの IAM, ファイアウォール(予定)
+        sa-tf-platform(予定)
+          platform: VM と VM 用の SA を作る
+          snet-tyo-general: VM をつなぐ
+        sa-tf-data
+          data-proc: Pub/Sub, ワークロードの SA
+          data-lake: BigQuery のデータセットとテーブル
+
+  ロールの定義はすべて infra/bootstrap/ci_iam.tf にある
+  CI の SA はどれも, 状態バケットと quota project を使える
+```
+
+##### データの経路
+
+```
+[data-proc] sa-generator(手元からは gcp-data-engineers@ が借りる)
+   |  publish できるのは, トピック s1-flow-records だけ
+   v
+[data-proc] トピック s1-flow-records
+   |  Pub/Sub のサービスエージェントが sa-bq-direct を借りる
+   v
+[data-proc] sa-bq-direct
+   |  書けるのは, テーブル s1_flow_records_direct だけ
+   v
+[data-lake] raw.s1_flow_records_direct
+
+  定義: infra/data/iam.tf
+```
+
+##### サブネット
+
+```
+[net-host] サブネットを使えるのは誰か(infra/network/shared_vpc.tf)
+  snet-tyo-gke       GKE のエージェント, cloudservices(platform)
+  snet-tyo-dataflow  Dataflow のエージェント
+  snet-tyo-general   sa-tf-platform(予定, PR-A)
+```
+
+- GKE のエージェントには, net-host の `container.hostServiceAgentUser` も付けてある. ホスト側のファイアウォールや経路を読むためである.
+- GKE と Dataflow のエージェントは, `infra/bootstrap/service_agents.tf` で明示して作る.
+
+#### 3. できるようになったこと
+
+| できること | 支えている設定 | 証拠 |
+|---|---|---|
+| PR を作ると, 変えた層だけ plan され, 結果が PR にコメントされる | `terraform-plan.yml`, sa-tf-plan | GitHub Actions の履歴(PR #1〜#6) |
+| main にマージすると, 承認のあとで層の順に apply される | `terraform-apply.yml`, Environment production, apply 用の SA | GitHub Actions の履歴(PR #1〜#6 のマージ後) |
+| 鍵ファイルなしで CI が GCP を操作する. PR のブランチからは apply 用の SA を借りられない | `wif.tf` | `docs/evidence/P3-*.txt` |
+| 鍵の作成, 外部 IP, 東京と大阪以外の場所が, 誰であっても拒否される | `org_policies.tf` | `docs/evidence/P4-*.txt` |
+| platform と data-proc が, 決まったサブネットだけを使える | `infra/network/shared_vpc.tf` | `docs/evidence/N2-*.txt` |
+| 生成器のデータが, Pub/Sub から raw に Dataflow なしで届く(今は手元から) | `infra/data/` | `docs/evidence/D6-direct-path-count.txt` |
+| 使いすぎると, 予算の通知がメールとトピックに届く | `budget.tf` | worklog 2026-12-03 |
+
+#### 4. 権限の受け渡し
+
+権限は上から下へ, 段ごとに狭くして渡す. 下の段は上の段がくれた範囲の外では権限を付けられない.
+
+```
+[Cloud Identity] admin@(特権管理者)
+   |  手作業: gcp-org-admins@ に組織の管理者を付ける(PR1-R6)
+   v
+gcp-org-admins@(ops@)
+   |  手元の terraform apply(ADC = ops@)で, bootstrap 層を初めて作る
+   |    infra/bootstrap/wif.tf     プール, プロバイダ, CI の SA
+   |    infra/bootstrap/ci_iam.tf  CI の SA のロール
+   v
+sa-tf-bootstrap(組織の iam.securityAdmin など)
+   |  CI の bootstrap 層の apply で, ほかの SA と人にロールを付ける
+   |    ci_iam.tf     sa-tf-plan, sa-tf-network, sa-tf-platform, sa-tf-data のロール
+   |    human_iam.tf  gcp-data-engineers@ の SSH の権限(予定)
+   v
+sa-tf-network, sa-tf-platform(予定), sa-tf-data
+   |  各層の apply で, ワークロードの SA とサービスエージェントにロールを付ける
+   |    network/shared_vpc.tf  サブネットの networkUser(net-host の中だけ)
+   |    data/iam.tf            トピック, テーブル, SA の IAM(data-proc と data-lake の中だけ)
+   v
+sa-generator, sa-bq-direct, サービスエージェント
+     決まった1つのリソースだけを操作する
+```
+
+- 組織の単位で IAM を変えられるのは sa-tf-bootstrap だけである. sa-tf-network の `projectIamAdmin` は net-host の中だけ, sa-tf-data が SA の IAM を変えられるのは data-proc の中だけに効く.
+- 人の権限(human_iam.tf)も bootstrap 層に置く. platform 層に置くと, sa-tf-platform にプロジェクトの IAM を変える権限が要り, 自分の権限を自分で広げられる SA ができるからである.
+- 手元から apply できるのは, 組織の管理者を持つ gcp-org-admins@ である. 最初の1回と, CI が壊れたときだけ使う(`docs/terraform.md` の「手元から apply する場面」).
+
+#### 5. PR から apply まで
+
+```
+[開発者] ブランチで infra/<層>/ を直して PR を作る
+   |
+   v
+.github/workflows/terraform-plan.yml
+   changes   dorny/paths-filter で, 変えた層を決める
+   auth      GitHub の OIDC トークン(ref = refs/pull/N/merge)
+             → STS が wif.tf のプロバイダの条件(リポジトリの ID)で確かめる
+             → sa-tf-plan を借りる(wif.tf の plan_wif. このリポジトリなら ref を問わない)
+   init      状態バケットの <層>/ を読む(objectViewer)
+   plan      組織の viewer で実物を読み, 差分を PR にコメントする(-lock=false)
+   |
+   |  [開発者] plan を読んでマージする
+   v
+.github/workflows/terraform-apply.yml
+   changes   変えた層を決める(手動起動なら全層)
+   承認      Environment production で, 承認を待つ
+   bootstrap auth → sa-tf-bootstrap(wif.tf の apply_wif. main の push だけ) → apply
+   network   auth → sa-tf-network → apply
+   platform  PR-C で足す
+   data      auth → sa-tf-data → apply
+   |
+   v
+状態 gs://gtp-seed-aoyc-tfstate/<層>/default.tfstate が更新される
+```
+
+- 1つのジョブの中で auth をやり直し, 層ごとに借りる SA を切り替える. 層の順番(bootstrap → network → platform → data)は, 後の層が前の層の出力を読むからである.
+- GitHub の Variables(`ORG_ID`, `BILLING_ACCOUNT`)を `TF_VAR_*` で bootstrap 層に渡す. tfvars は Git に入れていない.
+
+#### 6. 層の間の値の受け渡し
+
+```
+infra/bootstrap/outputs.tf
+  project_ids, project_numbers, ci_service_accounts, service_agents, wif_provider
+   |  bootstrap/default.tfstate に書く
+   v
+infra/network/data.tf  terraform_remote_state "bootstrap"
+  project_ids         → net-host を見つける
+  service_agents      → サブネットの networkUser を付ける相手
+  ci_service_accounts → sa-tf-platform にサブネットの networkUser を付ける(PR-A)
+   |
+infra/data/data.tf     terraform_remote_state "bootstrap"
+  project_ids, project_numbers → data-proc と data-lake, Pub/Sub のエージェントの名前
+   |
+infra/network/outputs.tf
+  network_self_link, subnets → platform 層が VM のサブネットとして読む(PR-C)
+```
+
+- 状態バケットの権限はバケットの単位で付けている. どの層の SA もほかの層の状態を読める.
+- bootstrap 層の出力を変えたら, それを読む層も plan し直す. 出力が増える前に読む側の PR を出すと, plan が失敗する(PR-B と PR-A の順番はこのため).
+
+#### 7. 組織ポリシー
+
+IAM で許されていても, 次の操作は組織ポリシーが止める(`infra/bootstrap/org_policies.tf`).
+
+| 制約 | 止めること | 作ったか取り込んだか |
+|---|---|---|
+| `compute.vmExternalIpAccess` | VM に外部 IP を付ける | 作った |
+| `compute.skipDefaultNetworkCreation` | default ネットワークを作る | 作った |
+| `compute.requireOsLogin` | OS Login なしで VM に入る | 作った |
+| `gcp.resourceLocations` | 東京と大阪以外に作る | 作った |
+| `iam.managed.disableServiceAccountKeyCreation` | SA の鍵を作る | 取り込んだ |
+| `iam.disableServiceAccountKeyUpload` | SA の鍵をアップロードする | 取り込んだ |
+| `iam.automaticIamGrantsForDefaultServiceAccounts` | 既定の SA に編集者が自動で付く | 取り込んだ |
+| `iam.allowedPolicyMemberDomains` | この組織の外の ID に権限を付ける | 取り込んだ |
+| `storage.uniformBucketLevelAccess` | バケットでオブジェクト単位の ACL を使う | 取り込んだ |
+
+#### 8. ファイルと中身の一覧
+
+| ファイル | 中身 | apply する SA |
+|---|---|---|
+| `infra/bootstrap/folders.tf`, `projects.tf` | フォルダ5つ, プロジェクト7つ, API, 課金の紐付け | sa-tf-bootstrap |
+| `infra/bootstrap/wif.tf` | WIF のプールとプロバイダ, CI の SA, 借用の許可 | sa-tf-bootstrap |
+| `infra/bootstrap/ci_iam.tf` | CI の SA のロール | sa-tf-bootstrap |
+| `infra/bootstrap/human_iam.tf` | 人(グループ)のロール(予定) | sa-tf-bootstrap |
+| `infra/bootstrap/service_agents.tf` | GKE と Dataflow のサービスエージェント | sa-tf-bootstrap |
+| `infra/bootstrap/org_policies.tf`, `org_policy_exceptions.tf`, `imports.tf` | 組織ポリシー9つと取り込み. 例外は今はない | sa-tf-bootstrap |
+| `infra/bootstrap/storage.tf`, `budget.tf`, `quotas.tf` | 状態バケット, 予算, BigQuery の走査量の上限 | sa-tf-bootstrap |
+| `infra/network/vpc.tf`, `shared_vpc.tf`, `firewall.tf`(予定) | VPC, サブネット3つ, Shared VPC, サブネットの IAM, IAP の SSH | sa-tf-network |
+| `infra/platform/`(予定) | 生成器の VM, VM 用の SA | sa-tf-platform |
+| `infra/data/pubsub_schemas.tf`, `pubsub.tf`, `bigquery_raw.tf`, `iam.tf` | スキーマ, トピック, サブスクリプション, raw, ワークロードの SA | sa-tf-data |
+| `.github/workflows/terraform-plan.yml`, `terraform-apply.yml` | PR の plan, main の apply | sa-tf-plan, 層ごとの SA |
