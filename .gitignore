@@ -26,6 +26,8 @@ crash.*.log
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+# 使う日だけ作るフラグ(C4). 秘密ではなく, CI の apply も読む
+!ephemeral.auto.tfvars
 override.tf
 override.tf.json
 *_override.tf

@@ -1,0 +1,6 @@
+bindings:
+- members:
+  - serviceAccount:sa-tf-platform@gtp-seed-aoyc.iam.gserviceaccount.com
+  role: roles/compute.networkUser
+etag: BwZiM80qUaw=
+version: 1

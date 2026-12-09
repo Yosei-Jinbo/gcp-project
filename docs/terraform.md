@@ -209,7 +209,7 @@ var.org_id(infra/bootstrap/variables.tf)
 | workflow | いつ | 層 | SA | 打つコマンド |
 |---|---|---|---|---|
 | terraform-plan.yml | PR を作った, PR に push した | 変更された層だけ | sa-tf-plan | `init`, `plan -lock=false` |
-| terraform-apply.yml | main に push された(マージ) | 変更された層だけ, bootstrap → network → data の順 | sa-tf-<層> | `init`, `apply -auto-approve` |
+| terraform-apply.yml | main に push された(マージ) | 変更された層だけ, bootstrap → network → platform → data の順 | sa-tf-<層> | `init`, `apply -auto-approve` |
 | wif-deny-test.yml | test/wif-deny ブランチに push した | なし(terraform は打たない) | sa-tf-network を借りようとする | なし. 拒否されることを確かめるだけ |
 
 コマンドに付けるオプション:
@@ -230,6 +230,7 @@ var.org_id(infra/bootstrap/variables.tf)
 infra/bootstrap/**             →  bootstrap
 infra/modules/**               →  bootstrap(モジュールを使っているのは bootstrap 層だけ)
 infra/network/**               →  network
+infra/platform/**              →  platform
 infra/data/**                  →  data
 infra/README.md など           →  なし(workflow は動くが, plan / apply はしない)
 ```
@@ -264,8 +265,9 @@ terraform apply(infra/platform)
 | 2 | `infra/bootstrap/ci_iam.tf` | `ci_project_roles`(層が作るものの権限), `ci_state_roles`(状態の読み書き), `ci_quota_projects`(その層の provider の `billing_project`) | apply が 403 になる. 状態を書けない. quota project で `serviceusage.services.use` が拒否される |
 | 3 | 下の層(例: network 層) | 新しい SA がほかの層のものを使う権限(例: サブネットの `compute.networkUser`) | VM などを作るときに, ほかのプロジェクトのものを使えない |
 | 4 | `.github/workflows/terraform-plan.yml`, `terraform-apply.yml` | `filters` に層のパス, apply のステップ(auth, init, apply) | plan も apply も動かない |
+| 5 | 状態バケットの `<層>/` | 空の状態. 書き込める ID で, 手元から `terraform init` を1回だけ打つ | PR の plan の init が `storage.objects.create` の 403 で失敗する. 状態がないと init が空の状態を作ろうとするが, sa-tf-plan は読むだけだから(2026-12-09, PR #9) |
 
-- 1 と 2 は bootstrap 層で apply してから, 3 と 4 に進む. SA ができる前に 3 の PR を出すと, plan が bootstrap 層の出力(`ci_service_accounts`)を読めずに失敗する.
+- 1 と 2 は bootstrap 層で apply してから, 3 と 4 に進む. 5 は, 4 の PR を出す前に済ませる. SA ができる前に 3 の PR を出すと, plan が bootstrap 層の出力(`ci_service_accounts`)を読めずに失敗する.
 - `ci_sas = concat(["plan"], local.apply_layers)` なので, 1 を足すと `ci_quota_bindings`(CI の SA すべて × `ci_quota_projects`)も自動で広がる.
 - 1 と 2 は CI で bootstrap 層を apply して反映する. 手元から apply しなくてよい. bootstrap 層の SA(sa-tf-bootstrap)は, 組織で `iam.serviceAccountAdmin` と `iam.securityAdmin` を持っているからである.
 

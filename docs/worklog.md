@@ -965,3 +965,94 @@ IAM で許されていても, 次の操作は組織ポリシーが止める(`inf
 | `infra/platform/`(予定) | 生成器の VM, VM 用の SA | sa-tf-platform |
 | `infra/data/pubsub_schemas.tf`, `pubsub.tf`, `bigquery_raw.tf`, `iam.tf` | スキーマ, トピック, サブスクリプション, raw, ワークロードの SA | sa-tf-data |
 | `.github/workflows/terraform-plan.yml`, `terraform-apply.yml` | PR の plan, main の apply | sa-tf-plan, 層ごとの SA |
+
+### PR-C: 生成器の VM
+
+PR-A(#8)までで, VM を作る側(sa-tf-platform)と入る側(ops@)の権限, 通り道(allow-iap-ssh)がそろった. PR-C で生成器の VM を作り, VM から raw まで届くことを確かめる.
+
+#### 決めたこと
+
+| 項目 | 決定 | 理由 |
+|---|---|---|
+| VM の SA が publish する方式 | B. VM の SA に, トピックの `pubsub.publisher` を直接付ける | 単純で, bootstrap 層の PR が増えない. VM は Day 07 で external の onprem-vm に置き換えるつなぎである. 許すのは1つのトピックへの publish だけなので, 最小権限も保てる |
+| 選ばなかった方式 | A. VM の SA が sa-generator を借りる | platform で `iamcredentials.googleapis.com` を有効にする PR が先に要る(未検証の見立て). publish する ID が sa-generator 1つにまとまる長所はある |
+| PR の分け方 | PR-C1(platform 層とワークフロー)と PR-C2(data 層)に分ける | data 層は platform 層の出力(`generator_vm_sa`)を読む. platform 層を一度も apply していないと, data 層の plan が失敗する. PR-B と PR-A を分けたのと同じ理由 |
+| VM を作るかどうか | フラグ `enable_generator_vm`(`infra/platform/ephemeral.auto.tfvars`)で作り分ける | 使う日だけ作る(C4). SA と権限は常設にし, VM だけを消す |
+
+- 方式 B では publish する ID が2つになる. 手元からは sa-generator を借り, VM からは sa-generator-vm で送る.
+- `.gitignore` は `*.tfvars` を除外しているので, `!ephemeral.auto.tfvars` を足して Git に入れる. 秘密の値はなく, CI の apply も読む.
+
+#### 全体の流れ
+
+```
+[PR-C1] platform 層を新しく作り, ワークフローに platform の段を足す
+  infra/platform/
+    sa-generator-vm         VM 用の SA(常設)
+    vm-generator            VM(フラグ enable_generator_vm で作り分ける)
+    gcp-data-engineers@ に sa-generator-vm の serviceAccountUser
+    output generator_vm_sa
+  .github/workflows/        bootstrap → network → platform → data
+  .gitignore                ephemeral.auto.tfvars だけは Git に入れる
+   |
+   |  apply 後, platform の状態に generator_vm_sa が出る
+   v
+[PR-C2] data 層
+  infra/data/data.tf        platform の状態を読む
+  infra/data/iam.tf         sa-generator-vm に s1-flow-records の publisher を付ける
+   |
+   v
+(手元) バイナリを VM に送る → VM から publish → 件数を突き合わせる
+   |
+   v
+(片付け) フラグを false にする PR → VM だけ消える. SA と権限は残す
+```
+
+#### 作るときに誰がどの権限を使うか
+
+```
+[GitHub Actions] main への push
+   |  WIF: main からなので sa-tf-platform を借りられる(PR-B)
+   v
+sa-tf-platform
+   |-- SA を作る, SA の IAM を設定する   platform の iam.serviceAccountAdmin(PR-B)
+   |-- VM を作る                        platform の compute.instanceAdmin.v1(PR-B)
+   |-- VM に SA を付ける                platform の iam.serviceAccountUser(PR-B)
+   |-- NIC をホストのサブネットにつなぐ  snet-tyo-general の compute.networkUser(PR-A)
+   v
+[組織ポリシー] 外部 IP なし, OS Login 必須, 東京 → 通る
+   v
+sa-tf-data(PR-C2)
+   |-- トピックの IAM を変える           data-proc の pubsub.admin(既存)
+```
+
+#### 動かすときの流れ
+
+```
+[手元] ops@
+   |  go build(Linux 向けの静的バイナリ)
+   |  gcloud compute scp --tunnel-through-iap
+   |    IAP: iap.tunnelResourceAccessor(PR-B)
+   |    ファイアウォール: allow-iap-ssh(PR-A)
+   |    OS Login: compute.osLogin(PR-B)と sa-generator-vm の serviceAccountUser(PR-C1)
+   v
+[platform] vm-generator(外部 IP なし, タグ iap-ssh)
+   |  ./gen run --sink pubsub --impersonate ""
+   |  トークンはメタデータサーバから得る. 中身は sa-generator-vm のもの
+   |  限定公開の Google アクセスで pubsub.googleapis.com へ
+   |  (vpc-host にはインターネットゲートウェイへの既定の経路がある. 限定公開の Google アクセスにはこれが要る)
+   v
+[data-proc] トピック s1-flow-records
+   |  IAM: sa-generator-vm の pubsub.publisher(PR-C2)
+   v
+[data-lake] raw.s1_flow_records_direct
+```
+
+- `--impersonate` の既定値は sa-generator なので, VM では空を渡す. 空にすると ADC のまま送り, VM では VM に付けた SA になる(`generator/internal/sink/pubsub.go`).
+- Day 03 の 445 件と混ざらないよう, VM から送るときは `--start` を別の日(2026-12-09)にする.
+
+#### PR-C1 の最初の plan が失敗した
+
+PR #9 の最初の plan は, `terraform init` で `storage.objects.create` の 403 になった. 状態バケットに `platform/` の状態がまだなく, init が空の状態とロックを作ろうとしたためである. sa-tf-plan は状態を読むだけ(objectViewer)なので書けない.
+
+- 手元から ops@ で `terraform -chdir=infra/platform init` を1回打ち, 空の状態 `platform/default.tfstate` を作った. そのあとの plan は `3 to add` で通った.
+- 新しい層を足すときの手順として, `docs/terraform.md` の「層を足すとき」に5つ目を書き足した.
