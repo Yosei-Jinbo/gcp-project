@@ -43,3 +43,12 @@ resource "google_service_account_iam_member" "pubsub_agent_token" {
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${local.pubsub_agent}"
 }
+
+# (E) 生成器の VM の SA も, このトピックにだけ publish してよい(Day 05).
+# 方式 B: sa-generator を借りず, 直接付ける. 手元からは今までどおり sa-generator を借りる
+resource "google_pubsub_topic_iam_member" "generator_vm_publisher" {
+  project = local.proc
+  topic   = google_pubsub_topic.s1.name
+  role    = "roles/pubsub.publisher"
+  member  = "serviceAccount:${data.terraform_remote_state.platform.outputs.generator_vm_sa}"
+}
