@@ -27,7 +27,9 @@ locals {
                   apis = ["compute", "dns", "networkmanagement", "logging", "monitoring",
                           "cloudresourcemanager"] } # network 層の quota project. プロジェクトの IAM を読み書きするのに要る
     platform  = { folder = "platform", boundary = "inside",  cost = "shared",    sa = "DISABLE",
-                  apis = ["compute", "container", "sqladmin", "logging", "monitoring"] }
+                  apis = ["compute", "container", "sqladmin", "logging", "monitoring",
+                          "iam",   # platform 層が VM 用の SA を作る(platform 層の quota project は platform)
+                          "iap"] } # IAP 経由の SSH(Day 05)
     data-proc = { folder = "data",     boundary = "inside",  cost = "analytics", sa = "DISABLE",
                   apis = ["compute", "pubsub", "managedkafka", "dataflow", "dataproc", "composer",
                           "datastream", "aiplatform", "bigquery", "bigquerystorage",
