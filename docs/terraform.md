@@ -234,8 +234,40 @@ infra/data/**                  →  data
 infra/README.md など           →  なし(workflow は動くが, plan / apply はしない)
 ```
 
-- `dorny/paths-filter` が判定する. 層を足したら(platform 層は Day 10), 両方の workflow の `filters` と, apply の workflow のステップに足す.
+- `dorny/paths-filter` が判定する. 層を足すときの手順は, 次の「層を足すとき」に書く.
 - bootstrap 層の出力(プロジェクト ID など)を変えたときは, それを読む network 層と data 層にも影響する. その場合は network 層と data 層も一緒に変更するか, 手動起動(`workflow_dispatch`)で全層を apply する.
+
+### 層を足すとき
+
+ここでは Day 05 で足す platform 層を例にする. CI が新しい層を apply するには, その層の SA が要る. さらに「GitHub の main から, その SA を借りてよい」という許可も要る. この2つは `infra/bootstrap/wif.tf` の `apply_layers` に層の名前を足すと作られる.
+
+WIF のプールとプロバイダは, リポジトリの単位で証明書を信じる設定である. このリポジトリから来た証明書はもう信じているので, 層を足しても変えない. 層ごとに足すのは SA の側である.
+
+```
+[seed] WIF プール github, プロバイダ github
+   |  変えない. このリポジトリからの証明書はもう信じている
+   |
+   |  principalSet(attribute.repo_ref = リポジトリ@refs/heads/main)
+   v
+sa-tf-platform の IAM: roles/iam.workloadIdentityUser
+   |  層ごとに足す(wif.tf の apply_wif)
+   v
+sa-tf-platform のロール: platform で VM を作るなど
+   |  層ごとに足す(ci_iam.tf)
+   v
+terraform apply(infra/platform)
+```
+
+| # | ファイル | 足すもの | 足さないとどうなるか |
+|---|---|---|---|
+| 1 | `infra/bootstrap/wif.tf` | `apply_layers` に層の名前 | SA ができず, 借用の許可もない. auth のステップで `iam.serviceAccounts.getAccessToken` が拒否される |
+| 2 | `infra/bootstrap/ci_iam.tf` | `ci_project_roles`(層が作るものの権限), `ci_state_roles`(状態の読み書き), `ci_quota_projects`(その層の provider の `billing_project`) | apply が 403 になる. 状態を書けない. quota project で `serviceusage.services.use` が拒否される |
+| 3 | 下の層(例: network 層) | 新しい SA がほかの層のものを使う権限(例: サブネットの `compute.networkUser`) | VM などを作るときに, ほかのプロジェクトのものを使えない |
+| 4 | `.github/workflows/terraform-plan.yml`, `terraform-apply.yml` | `filters` に層のパス, apply のステップ(auth, init, apply) | plan も apply も動かない |
+
+- 1 と 2 は bootstrap 層で apply してから, 3 と 4 に進む. SA ができる前に 3 の PR を出すと, plan が bootstrap 層の出力(`ci_service_accounts`)を読めずに失敗する.
+- `ci_sas = concat(["plan"], local.apply_layers)` なので, 1 を足すと `ci_quota_bindings`(CI の SA すべて × `ci_quota_projects`)も自動で広がる.
+- 1 と 2 は CI で bootstrap 層を apply して反映する. 手元から apply しなくてよい. bootstrap 層の SA(sa-tf-bootstrap)は, 組織で `iam.serviceAccountAdmin` と `iam.securityAdmin` を持っているからである.
 
 ### 状態とロック
 

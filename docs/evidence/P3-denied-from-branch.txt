@@ -1,0 +1,70 @@
+try-apply-sa-from-branch	Set up job	﻿2026-12-08T01:50:38.3521679Z Current runner version: '2.338.2'
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3552950Z ##[group]Runner Image Provisioner
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3554445Z Hosted Compute Agent
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3555606Z Version: 20261111.635
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3556700Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3557759Z Build Date: 2026-11-11T01:49:01Z
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3558849Z Worker ID: {e0f91234-8c76-46d6-9492-cb93659a8ec1}
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3559920Z Region: westus
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3560738Z Cloud: Azure
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3561607Z ##[endgroup]
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3563791Z ##[group]Operating System
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3564701Z Ubuntu
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3565591Z 26.04.1
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3566281Z LTS
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3567070Z ##[endgroup]
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3567783Z ##[group]Runner Image
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3568719Z Image: ubuntu-26.04
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3569636Z Version: 20261129.15.1
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3571403Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3574339Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3576143Z ##[endgroup]
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3577853Z ##[group]GITHUB_TOKEN Permissions
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3581943Z Contents: read
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3582636Z Metadata: read
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3583149Z ##[endgroup]
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3586396Z Secret source: Actions
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3587398Z Cache mode: write
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3588172Z Prepare workflow directory
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.3959481Z Prepare all required actions
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.4044453Z Getting action download info
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:38.7609832Z Download action repository 'google-github-actions/auth@v2' (SHA:c200f3691d83b41bf9bbd8638997a462592937ed)
+try-apply-sa-from-branch	Set up job	2026-12-08T01:50:39.1992046Z Complete job name: try-apply-sa-from-branch
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	﻿2026-12-08T01:50:39.2919827Z ##[group]Run google-github-actions/auth@v2
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2920852Z with:
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2921920Z   workload_identity_provider: projects/751650749117/locations/global/workloadIdentityPools/github/providers/github
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2923125Z   service_account: sa-tf-network@gtp-seed-aoyc.iam.gserviceaccount.com
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2923910Z   token_format: access_token
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2924513Z   create_credentials_file: true
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2925082Z   export_environment_variables: true
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2925906Z   universe: googleapis.com
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2926443Z   cleanup_credentials: true
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2926977Z   access_token_lifetime: 3600s
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2927794Z   access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2928551Z   id_token_include_email: false
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.2929430Z ##[endgroup]
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.9146635Z ⚠️ The "create_credentials_file" option is true, but the current GitHub workspace is empty. Did you forget to use "actions/checkout" before this step? If you do not intend to share authentication with future steps in this job, set "create_credentials_file" to false.
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:39.9196916Z Created credentials file at "/home/runner/work/gcp-project/gcp-project/gha-creds-a87b932932abcf75.json"
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	2026-12-08T01:50:40.1112059Z ##[error]google-github-actions/auth failed with: failed to generate Google Cloud OAuth 2.0 Access Token for sa-tf-network@gtp-seed-aoyc.iam.gserviceaccount.com: {
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	  "error": {
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	    "code": 403,
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	    "message": "Permission 'iam.serviceAccounts.getAccessToken' denied on resource (or it may not exist). Remediate access with this Troubleshooter URL or share it with your administrator - https://console.cloud.google.com/iam-admin/troubleshooter/summary;errorId=CiQwMWEyNTM1OC04NWRlLTc0ZDMtOGUyOS0zZDIzMmE5YjBmYmMSAA%3D%3D .",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	    "status": "PERMISSION_DENIED",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	    "details": [
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	      {
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	        "reason": "IAM_PERMISSION_DENIED",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	        "domain": "iam.googleapis.com",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	        "metadata": {
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	          "troubleshooter_url": "https://console.cloud.google.com/iam-admin/troubleshooter/summary;errorId=CiQwMWEyNTM1OC04NWRlLTc0ZDMtOGUyOS0zZDIzMmE5YjBmYmMSAA%3D%3D",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	          "error_info_id": "CiQwMWEyNTM1OC04NWRlLTc0ZDMtOGUyOS0zZDIzMmE5YjBmYmMSAA==",
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	          "permission": "iam.serviceAccounts.getAccessToken"
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	        }
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	      }
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	    ]
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	  }
+try-apply-sa-from-branch	Run google-github-actions/auth@v2	}
+try-apply-sa-from-branch	Post Run google-github-actions/auth@v2	﻿2026-12-08T01:50:40.1575925Z Post job cleanup.
+try-apply-sa-from-branch	Post Run google-github-actions/auth@v2	2026-12-08T01:50:40.2659173Z Removed exported credentials at "/home/runner/work/gcp-project/gcp-project/gha-creds-a87b932932abcf75.json".
+try-apply-sa-from-branch	Complete job	﻿2026-12-08T01:50:40.2859964Z Cleaning up orphan processes
+try-apply-sa-from-branch	Complete job	2026-12-08T01:50:40.3407392Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: google-github-actions/auth@v2. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

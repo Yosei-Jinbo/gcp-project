@@ -4,7 +4,7 @@ locals {
     github_repo_id = "1481754003"
     github_owner_id = "125515547"
 
-    apply_layers = ["bootstrap", "network", "data"] # platform層はday10
+    apply_layers = ["bootstrap", "network", "platform", "data"] # platform 層は Day 05 から(生成器の VM)
     ci_sas = concat(["plan"], local.apply_layers) # SA
 }
 

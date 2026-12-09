@@ -24,7 +24,13 @@ locals {
             seed = ["roles/iam.workloadIdentityPoolAdmin", "roles/storage.admin", "roles/pubsub.admin"]
         }
         network = {
-            net-host = ["roles/compute.networkAdmin", "roles/resourcemanager.projectIamAdmin"]
+            net-host = ["roles/compute.networkAdmin", "roles/resourcemanager.projectIamAdmin",
+                        "roles/compute.securityAdmin"] # ファイアウォールのルール. networkAdmin には含まれない
+        }
+        platform = {
+            platform = ["roles/compute.instanceAdmin.v1", # VM を作る
+                        "roles/iam.serviceAccountAdmin",  # VM 用の SA を作り, その SA の IAM を設定する
+                        "roles/iam.serviceAccountUser"]   # その SA を VM に付ける
         }
         data = {
             data-proc = ["roles/pubsub.admin", "roles/iam.serviceAccountAdmin", "roles/iam.serviceAccountUser"]
@@ -42,11 +48,12 @@ locals {
     ci_state_roles = {
         plan = "roles/storage.objectViewer" # 読むだけ
         network = "roles/storage.objectUser" # 読み書き
+        platform = "roles/storage.objectUser"
         data = "roles/storage.objectUser"
     }
 
     # providers の billing_project(quota project)に使うプロジェクト
-    ci_quota_projects = ["seed", "net-host", "data-proc"]
+    ci_quota_projects = ["seed", "net-host", "platform", "data-proc"] # platform: platform 層の quota project
 
     # for_each 用に「SA とロール」の組へ平らにする
     ci_org_bindings = merge([

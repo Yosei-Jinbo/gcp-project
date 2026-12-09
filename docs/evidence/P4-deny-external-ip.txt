@@ -1,0 +1,3 @@
+ERROR: (gcloud.compute.instances.create) Could not fetch resource:
+ - Constraint constraints/compute.vmExternalIpAccess violated for project 353784896546. Add instance projects/gtp-net-host-aoyc/zones/asia-northeast1-a/instances/p4-test-ext-ip to the constraint to use external IP with it.
+
