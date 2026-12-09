@@ -25,6 +25,7 @@ jobs:
     outputs:
       bootstrap: ${{ steps.filter.outputs.bootstrap }}
       network: ${{ steps.filter.outputs.network }}
+      platform: ${{ steps.filter.outputs.platform }}
       data: ${{ steps.filter.outputs.data }}
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +35,7 @@ jobs:
           filters: |
             bootstrap: ["infra/bootstrap/**", "infra/modules/**"]
             network:   ["infra/network/**"]
+            platform:  ["infra/platform/**"]
             data:      ["infra/data/**"]
 
 
@@ -44,12 +46,14 @@ jobs:
       !cancelled() && (github.event_name == 'workflow_dispatch' ||
       needs.changes.outputs.bootstrap == 'true' ||
       needs.changes.outputs.network == 'true' ||
+      needs.changes.outputs.platform == 'true' ||
       needs.changes.outputs.data == 'true')
     runs-on: ubuntu-latest
     environment: production   # 必須レビュアーの承認を待つ(P3-R8). ジョブの始まる前に止まる
     env:
       DO_BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.bootstrap == 'true' }}
       DO_NETWORK: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.network == 'true' }}
+      DO_PLATFORM: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.platform == 'true' }}
       DO_DATA: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.data == 'true' }}
 
     steps:
@@ -79,6 +83,18 @@ jobs:
           service_account: sa-tf-network@gtp-seed-aoyc.iam.gserviceaccount.com
       - if: env.DO_NETWORK == 'true'
         working-directory: infra/network
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve
+
+      # --- platform 層(network 層の出力を読むので, network の後, data の前) ---
+      - if: env.DO_PLATFORM == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-tf-platform@gtp-seed-aoyc.iam.gserviceaccount.com
+      - if: env.DO_PLATFORM == 'true'
+        working-directory: infra/platform
         run: |
           terraform init -input=false
           terraform apply -input=false -auto-approve

@@ -209,7 +209,7 @@ var.org_id(infra/bootstrap/variables.tf)
 | workflow | いつ | 層 | SA | 打つコマンド |
 |---|---|---|---|---|
 | terraform-plan.yml | PR を作った, PR に push した | 変更された層だけ | sa-tf-plan | `init`, `plan -lock=false` |
-| terraform-apply.yml | main に push された(マージ) | 変更された層だけ, bootstrap → network → data の順 | sa-tf-<層> | `init`, `apply -auto-approve` |
+| terraform-apply.yml | main に push された(マージ) | 変更された層だけ, bootstrap → network → platform → data の順 | sa-tf-<層> | `init`, `apply -auto-approve` |
 | wif-deny-test.yml | test/wif-deny ブランチに push した | なし(terraform は打たない) | sa-tf-network を借りようとする | なし. 拒否されることを確かめるだけ |
 
 コマンドに付けるオプション:
@@ -230,6 +230,7 @@ var.org_id(infra/bootstrap/variables.tf)
 infra/bootstrap/**             →  bootstrap
 infra/modules/**               →  bootstrap(モジュールを使っているのは bootstrap 層だけ)
 infra/network/**               →  network
+infra/platform/**              →  platform
 infra/data/**                  →  data
 infra/README.md など           →  なし(workflow は動くが, plan / apply はしない)
 ```
