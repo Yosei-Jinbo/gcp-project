@@ -1,0 +1,2 @@
+NAME           DIRECTION  SOURCE_RANGES    ALLOW   TARGET_TAGS
+allow-iap-ssh  INGRESS    35.235.240.0/20  tcp:22  iap-ssh
