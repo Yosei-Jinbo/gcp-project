@@ -13,11 +13,14 @@ resource "google_compute_shared_vpc_service_project" "service" {
 # サブネット単位で networkUser を付ける(N2-R2). プロジェクト単位には付けない
 locals {
   agents = data.terraform_remote_state.bootstrap.outputs.service_agents
+  ci_sas = data.terraform_remote_state.bootstrap.outputs.ci_service_accounts # platform は 2026-12-09 に増えた
   subnet_users = {
     "snet-tyo-gke gke"           = { subnet = "snet-tyo-gke", member = "serviceAccount:${local.agents.gke_platform}" }
     "snet-tyo-gke cloudservices" = { subnet = "snet-tyo-gke", member = "serviceAccount:${local.agents.cloudservices_platform}" }
     "snet-tyo-dataflow dataflow" = { subnet = "snet-tyo-dataflow", member = "serviceAccount:${local.agents.dataflow_data_proc}" }
     # Dataflow ワーカーの SA は P5(Day 08)で作ってから足す
+    # 生成器の VM を作る主体(Day 05). NIC をつなぐときに subnetworks.use を確かめられる. VM 自身の SA には要らない
+    "snet-tyo-general tf-platform" = { subnet = "snet-tyo-general", member = "serviceAccount:${local.ci_sas.platform}" }
   }
 }
 
