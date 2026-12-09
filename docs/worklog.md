@@ -1049,3 +1049,10 @@ sa-tf-data(PR-C2)
 
 - `--impersonate` の既定値は sa-generator なので, VM では空を渡す. 空にすると ADC のまま送り, VM では VM に付けた SA になる(`generator/internal/sink/pubsub.go`).
 - Day 03 の 445 件と混ざらないよう, VM から送るときは `--start` を別の日(2026-12-09)にする.
+
+#### PR-C1 の最初の plan が失敗した
+
+PR #9 の最初の plan は, `terraform init` で `storage.objects.create` の 403 になった. 状態バケットに `platform/` の状態がまだなく, init が空の状態とロックを作ろうとしたためである. sa-tf-plan は状態を読むだけ(objectViewer)なので書けない.
+
+- 手元から ops@ で `terraform -chdir=infra/platform init` を1回打ち, 空の状態 `platform/default.tfstate` を作った. そのあとの plan は `3 to add` で通った.
+- 新しい層を足すときの手順として, `docs/terraform.md` の「層を足すとき」に5つ目を書き足した.
